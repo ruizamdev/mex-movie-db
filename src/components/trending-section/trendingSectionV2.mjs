@@ -1,5 +1,5 @@
 import { api } from '../../constants.mjs';
-import { createMovieDetailsWindow } from '../../main.mjs';
+import { createMovieDetailsWindow } from '../movie-details-window/createMovieDetailsWindow.mjs';
 
 export class TrendingSection extends HTMLElement {
   constructor() {
@@ -19,16 +19,20 @@ export class TrendingSection extends HTMLElement {
 
 
   async populateTrendingSection() {
-    // obtener todos los generos
-    const { data: genresData } = await api('/genre/movie/list?language=es-MX');
-    this.genreMap = new Map(genresData.genres.map(genre => [genre.id, genre.name]));
+    try {
+      // obtener todos los generos
+      const { data: genresData } = await api('/genre/movie/list');
+      this.genreMap = new Map(genresData.genres.map(genre => [genre.id, genre.name]));
 
-    // obtener top trending peliculas (20 items)
-    const { data } = await api('/trending/movie/day?language=es_MX');
-    const moviesSorted = data.results.sort((a, b) => b.popularity - a.popularity);
-    
-    // Crear las cards de cada pelicula
-    moviesSorted.forEach((movie, idx) => this.createMovieCard(movie, idx + 1));
+      // obtener top trending peliculas (20 items)
+      const { data } = await api('/trending/movie/day');
+      const moviesSorted = data.results.sort((a, b) => b.popularity - a.popularity);
+
+      // Crear las cards de cada pelicula
+      moviesSorted.forEach((movie, idx) => this.createMovieCard(movie, idx + 1));
+    } catch (error) {
+      console.error('[trending] No se pudieron cargar las películas en tendencia:', error);
+    }
   }
 
   createMovieCard(movie, rank) {
@@ -43,8 +47,8 @@ export class TrendingSection extends HTMLElement {
       <div class="movie-details hidden">
         <span class="top-number"><strong>#${rank}</strong></span>
         <span class="movie-title"><strong>Titulo</strong>: ${movie.title}</span>
-        <span class="movie-year"><strong>Año</strong>: ${movie.release_date.slice(0,4)}</span>
-        <span class="movie-rate"><strong>Calificación</strong>: ${movie.vote_average.toFixed(1)}</span>
+        <span class="movie-year"><strong>Año</strong>: ${movie.release_date?.slice(0, 4) ?? '—'}</span>
+        <span class="movie-rate"><strong>Calificación</strong>: ${(movie.vote_average ?? 0).toFixed(1)}</span>
         <span class="movie-genres"><strong>Género</strong>: ${genreNames}</span>
         <button id="${movie.id}" class="movie-btn details-button">Ver detalles</button>
       </div>

@@ -9,17 +9,3 @@ customElements.define('header-navbar', HeaderNavbar);
 customElements.define('trending-section', TrendingSection);
 customElements.define('series-section', SeriesSection);
 customElements.define('movie-details-window', MovieDetailsWindow);
-
-function createMovieDetailsWindow(movieId) {
-    const body = document.body;
-    body.style.position = 'fixed';
-    body.style.top = '0';
-    body.style.left = '0';
-    body.style.bottom = '0';
-    body.style.right = '0';
-    const movieDetailsWindow = document.createElement('movie-details-window');
-    movieDetailsWindow.setAttribute('movie-id', movieId);
-    body.prepend(movieDetailsWindow);
-  }
-
-  export { createMovieDetailsWindow };

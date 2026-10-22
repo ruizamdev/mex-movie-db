@@ -1,7 +1,7 @@
 // Nombre: theHero.mjs
 
 import { api, setPreviousHash } from  '../../constants.mjs';
-import { createMovieDetailsWindow } from '../../main.mjs';
+import { createMovieDetailsWindow } from '../movie-details-window/createMovieDetailsWindow.mjs';
 
 export class TheHero extends HTMLElement {
   
@@ -18,16 +18,6 @@ export class TheHero extends HTMLElement {
     // 🔒 Enlazar métodos a la instancia
     this.pauseSlider = this.pauseSlider.bind(this);
     this.resumeSlider = this.resumeSlider.bind(this);
-  }
-
-  static get ObservedAttribute() {
-    return [];
-  }
-
-  attributeChangedCallback() {
-    if (oldValue !== newValue) {
-      this.render();
-    }
   }
 
   connectedCallback(){
@@ -56,12 +46,12 @@ export class TheHero extends HTMLElement {
         <span class="hero-info__rank"><strong>#${counter}</strong> en tendencias</span>
         <h2 class="hero-info__title">${movie.title}</h2>
         <div class="movie-yearRate">
-          <span class="hero-info__year">${new Date(movie.release_date).getFullYear()}</span>
-          <span class="hero-info__rate">⭐ ${movie.vote_average.toFixed(1)}</span>
+          <span class="hero-info__year">${movie.release_date ? new Date(movie.release_date).getFullYear() : '—'}</span>
+          <span class="hero-info__rate">⭐ ${(movie.vote_average ?? 0).toFixed(1)}</span>
           <span class="hero-info__seasons">${movie.media_type === 'tv' ? movie.number_of_seasons + ' temporadas' : ''}</span>
           <span class="hero-info__genres">${genreNames}</span>
         </div>
-        <p class="hero-info__synopsis">${movie.overview}</p>
+        <p class="hero-info__synopsis">${movie.overview ?? ''}</p>
         <button class="hero-info__movie-btn details-button" id="${movie.id}">Ver detalles</button>
       </div>
     `;
@@ -69,33 +59,36 @@ export class TheHero extends HTMLElement {
   }
 
   async populateSlider() {
-    const { data: genresData } = await api('/genre/movie/list?language=es_MX');
-    this.genreMap = new Map(genresData.genres.map(genre => [genre.id, genre.name]));
+    try {
+      const { data: genresData } = await api('/genre/movie/list');
+      this.genreMap = new Map(genresData.genres.map(genre => [genre.id, genre.name]));
 
-    const { data } = await api('/trending/movie/day');
-    const moviesSorted = data.results.sort((a, b) => b.popularity - a.popularity);
-    const top5 = moviesSorted.slice(0, 5);
-    let counter = 0;
+      const { data } = await api('/trending/movie/day');
+      const moviesSorted = data.results.sort((a, b) => b.popularity - a.popularity);
+      const top5 = moviesSorted.slice(0, 5);
+      let counter = 0;
 
-    top5.forEach((movie, index) => {
-      counter++;
-      const slide = this.createSlide(movie, counter);
-      if (index === 0) slide.classList.add('active');
-      this.sliderContainer.appendChild(slide);
-    });
-
-    const detailsButtons = this.shadowRoot.querySelectorAll('.hero-info__movie-btn');
-    detailsButtons.forEach(button => {
-      button.addEventListener('click', () => {
-        setPreviousHash(location.hash);
-        console.log(setPreviousHash())
-        const movieId = button.id;
-        location.hash = `#movie-${movieId}`;
-        createMovieDetailsWindow(movieId);
+      top5.forEach((movie, index) => {
+        counter++;
+        const slide = this.createSlide(movie, counter);
+        if (index === 0) slide.classList.add('active');
+        this.sliderContainer.appendChild(slide);
       });
-    });
 
-    this.startAutoSlide();
+      const detailsButtons = this.shadowRoot.querySelectorAll('.hero-info__movie-btn');
+      detailsButtons.forEach(button => {
+        button.addEventListener('click', () => {
+          setPreviousHash(location.hash);
+          const movieId = button.id;
+          location.hash = `#movie-${movieId}`;
+          createMovieDetailsWindow(movieId);
+        });
+      });
+
+      this.startAutoSlide();
+    } catch (error) {
+      console.error('[hero] No se pudo cargar el slider de tendencias:', error);
+    }
   }
 
   showSlide(index) {
@@ -109,7 +102,9 @@ export class TheHero extends HTMLElement {
   startAutoSlide() {
     this.slideInterval = setInterval(() => {
       if (!this.isPaused) {
-        this.currentIndex = (this.currentIndex + 1) % 5;
+        const totalSlides = this.shadowRoot.querySelectorAll('.hero-slide').length;
+        if (!totalSlides) return;
+        this.currentIndex = (this.currentIndex + 1) % totalSlides;
         this.showSlide(this.currentIndex);
       }
     }, 5000);

@@ -1,5 +1,5 @@
 import { api } from '../../constants.mjs';
-import { createMovieDetailsWindow } from '../../main.mjs';
+import { createMovieDetailsWindow } from '../movie-details-window/createMovieDetailsWindow.mjs';
 
 export class SeriesSection extends HTMLElement {
   constructor() {
@@ -19,32 +19,40 @@ export class SeriesSection extends HTMLElement {
 
 
   async populateTrendingSection() {
-    // obtener todos los generos
-    const { data: genresData } = await api('/genre/tv/list?language=es-MX');
-    this.genreMap = new Map(genresData.genres.map(genre => [genre.id, genre.name]));
+    try {
+      // obtener todos los generos
+      const { data: genresData } = await api('/genre/tv/list');
+      this.genreMap = new Map(genresData.genres.map(genre => [genre.id, genre.name]));
 
-    // obtener top trending peliculas (20 items)
-    const { data } = await api('/trending/tv/day?language=es_MX');
-    const seriesSorted = data.results.sort((a, b) => b.popularity - a.popularity);
-    
-    // Crear las cards de cada pelicula
-    seriesSorted.forEach((serie, idx) => this.createMovieCard(serie, idx + 1));
+      // obtener top trending series (20 items)
+      const { data } = await api('/trending/tv/day');
+      const seriesSorted = data.results.sort((a, b) => b.popularity - a.popularity);
+
+      // Crear las cards de cada serie
+      seriesSorted.forEach((serie, idx) => this.createMovieCard(serie, idx + 1));
+    } catch (error) {
+      console.error('[series] No se pudieron cargar las series en tendencia:', error);
+    }
   }
 
   createMovieCard(serie, rank) {
     const container = document.createElement('li');
     container.classList.add('serie-container');
 
-    // obtener generos de la pelicula
+    // obtener generos de la serie
     const genreNames = (serie.genre_ids || []).map(id => this.genreMap.get(id) || 'Desconocido').join(', ');
 
+    // las series usan "name"/"first_air_date" en lugar de "title"/"release_date"
+    const title = serie.name ?? serie.title ?? 'Sin título';
+    const year = serie.first_air_date?.slice(0, 4) ?? '—';
+
     container.innerHTML = /* html */ `
-      <img class="serie-img" src="https://image.tmdb.org/t/p/w500${serie.poster_path}" alt="${serie.title}" />
+      <img class="serie-img" src="https://image.tmdb.org/t/p/w500${serie.poster_path}" alt="${title}" />
       <div class="serie-details hidden">
         <span class="top-number"><strong>#${rank}</strong></span>
-        <span class="serie-title"><strong>Titulo</strong>: ${serie.title}</span>
-        
-        <span class="serie-rate"><strong>Calificación</strong>: ${serie.vote_average.toFixed(1)}</span>
+        <span class="serie-title"><strong>Titulo</strong>: ${title}</span>
+        <span class="serie-year"><strong>Año</strong>: ${year}</span>
+        <span class="serie-rate"><strong>Calificación</strong>: ${(serie.vote_average ?? 0).toFixed(1)}</span>
         <span class="serie-genres"><strong>Género</strong>: ${genreNames}</span>
         <button id="${serie.id}" class="serie-btn details-button">Ver detalles</button>
       </div>
@@ -57,7 +65,7 @@ export class SeriesSection extends HTMLElement {
     const detailsButton = container.querySelector('.serie-btn.details-button');
     detailsButton.addEventListener('click', (e) => {
       const serieId = e.target.id;
-      createMovieDetailsWindow(serieId);
+      createMovieDetailsWindow(serieId, 'tv');
     });
 
     this.shadowRoot.querySelector('.trendingPreview-movieList').appendChild(container);
