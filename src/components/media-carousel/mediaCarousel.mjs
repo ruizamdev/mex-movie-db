@@ -1,7 +1,7 @@
 // mediaCarousel.mjs
-// Base común de los carruseles de tendencias (películas y series).
+// Base común de los carruseles de tendencias (películas, series y personas).
 // Cada subclase define `static config`:
-//   { heading, mediaType, genresPath, listPath, errorText }
+//   { heading, mediaType, listPath, errorText, genresPath?, sortByPopularity? }
 
 import { api, escapeHtml } from '../../constants.mjs';
 import { openDetails } from '../../router.mjs';
@@ -30,12 +30,19 @@ export class MediaCarousel extends HTMLElement {
   async load() {
     this.showLoading();
     try {
-      const [{ data: genresData }, { data }] = await Promise.all([
-        api(this.config.genresPath),
-        api(this.config.listPath),
-      ]);
-      const genreMap = new Map(genresData.genres.map(genre => [genre.id, genre.name]));
-      const items = [...data.results].sort((a, b) => b.popularity - a.popularity);
+      const listPromise = api(this.config.listPath);
+      const genresPromise = this.config.genresPath
+        ? api(this.config.genresPath)
+        : Promise.resolve(null);
+      const [genresRes, { data }] = await Promise.all([genresPromise, listPromise]);
+
+      const genreMap = new Map(
+        (genresRes?.data?.genres || []).map(genre => [genre.id, genre.name])
+      );
+      const results = data.results || [];
+      const items = this.config.sortByPopularity === false
+        ? [...results]
+        : [...results].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
 
       this.list.replaceChildren(...items.map((item, idx) => this.createCard(item, idx + 1, genreMap)));
       this.list.scrollLeft = 0;
@@ -83,10 +90,22 @@ export class MediaCarousel extends HTMLElement {
       (item.genre_ids || []).map(id => genreMap.get(id) || 'Desconocido').join(', ')
     );
 
+    const mediaHtml = item.poster_path
+      ? `<img class="card-img" src="https://image.tmdb.org/t/p/w500${escapeHtml(item.poster_path)}" alt="${title}" loading="lazy" decoding="async" />`
+      : /* html */ `
+        <div class="card-img card-img--empty" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M3.5 15.5l4.2-4.2a1 1 0 0 1 1.4 0l3.4 3.4m-1.5-1.5 2.4-2.4a1 1 0 0 1 1.4 0l5.7 5.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="9" cy="9" r="1.25" fill="currentColor"/>
+          </svg>
+        </div>
+      `;
+
     const card = document.createElement('li');
     card.className = 'card';
     card.innerHTML = /* html */ `
-      <img class="card-img" src="https://image.tmdb.org/t/p/w500${item.poster_path}" alt="${title}" />
+      ${mediaHtml}
       <div class="card-details">
         <span class="top-number"><strong>#${rank}</strong></span>
         <span><strong>Título</strong>: ${title}</span>
@@ -127,7 +146,7 @@ export class MediaCarousel extends HTMLElement {
         </div>
         <div class="status"></div>
       </section>
-      <style>${MediaCarousel.styles}</style>
+      <style>${MediaCarousel.styles}${this.constructor.extraStyles || ''}</style>
     `;
     return tpl;
   }
@@ -216,6 +235,19 @@ export class MediaCarousel extends HTMLElement {
       aspect-ratio: 2 / 3;
       object-fit: cover;
       background-color: #111;
+    }
+
+    .card-img--empty {
+      display: grid;
+      place-items: center;
+      color: rgba(184, 183, 248, 0.45);
+      background: linear-gradient(160deg, #14162d 0%, #0b0c1a 100%);
+    }
+
+    .card-img--empty svg {
+      width: 34%;
+      max-width: 5.2rem;
+      height: auto;
     }
 
     .card-details {

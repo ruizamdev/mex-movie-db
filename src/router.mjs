@@ -1,11 +1,11 @@
 // router.mjs
 // El hash es la fuente de verdad de la ventana de detalles:
-//   #movie-<id> / #tv-<id>  → ventana abierta con ese título
+//   #movie-<id> / #tv-<id> / #person-<id>  → ventana abierta con ese contenido
 //   cualquier otro hash     → ventana cerrada
 // Así funcionan los enlaces directos, el botón Atrás del navegador y recargar la página.
 
 const DETAILS_HASH = /^#(movie|tv|person)-(\d+)$/;
-const SUPPORTED_MEDIA_TYPES = new Set(['movie', 'tv']);
+const SUPPORTED_MEDIA_TYPES = new Set(['movie', 'tv', 'person']);
 
 // Cuántas fichas se han abierto desde la app dentro de la ventana actual.
 let appHistoryDepth = 0;

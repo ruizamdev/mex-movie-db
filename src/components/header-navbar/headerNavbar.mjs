@@ -18,11 +18,7 @@ export class HeaderNavbar extends HTMLElement {
         <ul class="navbar">
           <li><a class="navbar-item" href="#peliculas">Películas</a></li>
           <li><a class="navbar-item" href="#series">Series</a></li>
-          <li>
-            <button class="navbar-item soon" type="button" aria-disabled="true" title="Próximamente">
-              Personas
-            </button>
-          </li>
+          <li><a class="navbar-item" href="#personas">Personas</a></li>
         </ul>
       </nav>
 
@@ -52,7 +48,7 @@ export class HeaderNavbar extends HTMLElement {
       <nav id="mobile-menu" class="mobile-menu" aria-label="Menú" hidden>
         <a href="#peliculas">Películas</a>
         <a href="#series">Series</a>
-        <span class="soon-label">Personas · Próximamente</span>
+        <a href="#personas">Personas</a>
         <span class="soon-label">Búsqueda · Próximamente</span>
         <span class="soon-label">Favoritos · Próximamente</span>
       </nav>
@@ -247,11 +243,11 @@ export class HeaderNavbar extends HTMLElement {
           transform: scale(1.20);
           color: var(--primary-dark-color);
         }
-        .navbar-item:not(.soon):hover {
+        .navbar-item:hover {
           transform: scale(1.15);
           color: var(--secondary-light-color);
         }
-        .navbar-item:not(.soon):active {
+        .navbar-item:active {
           transform: scale(1.20);
           color: var(--primary-dark-color);
         }

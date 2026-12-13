@@ -3,14 +3,21 @@
 
 import { api, escapeHtml } from '../../constants.mjs';
 import { closeDetails, openDetails } from '../../router.mjs';
-import { bindHorizontalRows } from './ui.mjs';
+import { bindHorizontalRows, uiStyles } from './ui.mjs';
 import { mediaViewStyles, renderMediaSkeleton, renderMediaView } from './views/mediaView.mjs';
+import {
+  bindPersonView,
+  personViewStyles,
+  renderPersonSkeleton,
+  renderPersonView,
+} from './views/personView.mjs';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
 
 const APPEND_BY_TYPE = {
   movie: 'credits,videos,recommendations,watch/providers,release_dates',
   tv: 'aggregate_credits,videos,recommendations,watch/providers,content_ratings',
+  person: 'combined_credits,external_ids,images',
 };
 
 export class MovieDetailsWindow extends HTMLElement {
@@ -18,6 +25,7 @@ export class MovieDetailsWindow extends HTMLElement {
     super();
     this.attachShadow({ mode: 'open' });
     this.requestId = 0;
+    this.pendingLoad = false;
     this.currentMediaType = 'movie';
     this.trailerTrigger = null;
     this.onKeydown = this.onKeydown.bind(this);
@@ -30,8 +38,13 @@ export class MovieDetailsWindow extends HTMLElement {
   attributeChangedCallback(name, oldVal, newVal) {
     // Los atributos se asignan antes de insertar el elemento en el DOM;
     // en ese caso connectedCallback se encarga de la carga inicial.
-    if (oldVal !== newVal && this.isConnected) {
-      this.loadMovieDetails();
+    if (oldVal !== newVal && this.isConnected && !this.pendingLoad) {
+      this.pendingLoad = true;
+      queueMicrotask(() => {
+        if (this.pendingLoad && this.isConnected) {
+          this.loadMovieDetails();
+        }
+      });
     }
   }
 
@@ -76,7 +89,13 @@ export class MovieDetailsWindow extends HTMLElement {
         return;
       }
 
-      const recBtn = e.target.closest('.rec-card[data-rec-id]');
+      const personBtn = e.target.closest('.cast-card[data-person-id]');
+      if (personBtn) {
+        openDetails(personBtn.dataset.personId, 'person');
+        return;
+      }
+
+      const recBtn = e.target.closest('[data-rec-id]');
       if (recBtn) {
         const recId = recBtn.dataset.recId;
         const recType = recBtn.dataset.recType || this.currentMediaType;
@@ -159,6 +178,7 @@ export class MovieDetailsWindow extends HTMLElement {
   }
 
   async loadMovieDetails() {
+    this.pendingLoad = false;
     const id = this.getAttribute('movie-id');
     const mediaType = this.getAttribute('media-type') ?? 'movie';
     if (!id) return;
@@ -171,19 +191,34 @@ export class MovieDetailsWindow extends HTMLElement {
     }
 
     const requestId = ++this.requestId;
-    this.renderLoading();
+    this.renderLoading(mediaType);
 
     const appendToResponse = APPEND_BY_TYPE[mediaType] ?? APPEND_BY_TYPE.movie;
+    const params = mediaType === 'person'
+      ? { append_to_response: appendToResponse }
+      : { append_to_response: appendToResponse, include_video_language: 'es,en,null' };
 
     try {
-      const { data } = await api(`/${mediaType}/${id}`, {
-        params: {
-          append_to_response: appendToResponse,
-          include_video_language: 'es,en,null',
-        },
-      });
+      const { data } = await api(`/${mediaType}/${id}`, { params });
       if (requestId !== this.requestId) return; // llegó una respuesta más reciente
-      this.renderMovieDetails(data, mediaType);
+
+      let bioFallback = null;
+      if (mediaType === 'person' && !data.biography?.trim()) {
+        try {
+          const { data: enData } = await api(`/person/${id}`, {
+            params: { language: 'en-US' },
+          });
+          if (requestId !== this.requestId) return;
+          if (enData?.biography?.trim()) {
+            bioFallback = enData.biography.trim();
+          }
+        } catch {
+          // Si falla el respaldo en inglés, se muestra el perfil sin biografía.
+        }
+      }
+
+      if (requestId !== this.requestId) return;
+      this.renderMovieDetails(data, mediaType, bioFallback);
     } catch (error) {
       if (requestId !== this.requestId) return;
       console.error(`[detalles] No se pudo cargar ${mediaType} ${id}:`, error);
@@ -191,10 +226,10 @@ export class MovieDetailsWindow extends HTMLElement {
     }
   }
 
-  renderLoading() {
+  renderLoading(mediaType = this.currentMediaType) {
     this.dialog.setAttribute('aria-busy', 'true');
     this.dialog.removeAttribute('aria-labelledby');
-    this.panel.innerHTML = renderMediaSkeleton();
+    this.panel.innerHTML = mediaType === 'person' ? renderPersonSkeleton() : renderMediaSkeleton();
   }
 
   renderError() {
@@ -209,11 +244,18 @@ export class MovieDetailsWindow extends HTMLElement {
     this.panel.querySelector('.retry-btn').addEventListener('click', () => this.loadMovieDetails());
   }
 
-  renderMovieDetails(data, mediaType = 'movie') {
-    const { html } = renderMediaView(data, mediaType);
+  renderMovieDetails(data, mediaType = 'movie', bioFallback = null) {
+    const { html } = mediaType === 'person'
+      ? renderPersonView(data, bioFallback)
+      : renderMediaView(data, mediaType);
+
     this.dialog.removeAttribute('aria-busy');
     this.dialog.setAttribute('aria-labelledby', 'details-title');
     this.panel.innerHTML = html;
+
+    if (mediaType === 'person') {
+      bindPersonView(this.panel);
+    }
     bindHorizontalRows(this.panel);
   }
 
@@ -416,7 +458,9 @@ export class MovieDetailsWindow extends HTMLElement {
         }
       }
 
+      ${uiStyles}
       ${mediaViewStyles}
+      ${personViewStyles}
     `;
   }
 

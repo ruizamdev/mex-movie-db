@@ -56,7 +56,8 @@ body {
 
 /* Secciones destino del menú: no quedar debajo del header fijo */
 #peliculas,
-#series {
+#series,
+#personas {
   scroll-margin-top: 90px;
 }
 
@@ -78,7 +79,8 @@ the-hero:not(:defined) {
 }
 
 trending-section:not(:defined),
-series-section:not(:defined) {
+series-section:not(:defined),
+people-section:not(:defined) {
   display: block;
   min-height: 420px;
 }
