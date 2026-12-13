@@ -1,22 +1,64 @@
 // mediaCarousel.mjs
-// Base común de los carruseles de tendencias (películas, series y personas).
+// Base común de los carruseles y cuadrículas de tendencias (películas, series y personas).
 // Cada subclase define `static config`:
-//   { heading, mediaType, listPath, errorText, genresPath?, sortByPopularity? }
+//   { heading, mediaType, listPath, errorText, morePath?, genresPath?, sortByPopularity? }
 
 import { api, escapeHtml } from '../../constants.mjs';
 import { openDetails } from '../../router.mjs';
 import { formatYear, renderImage, rowButtonStyles } from '../movie-details-window/ui.mjs';
 
-const SKELETON_COUNT = 6;
+const SKELETON_COUNT_CAROUSEL = 6;
+const SKELETON_COUNT_GRID = 18;
+const SKELETON_COUNT_LOAD_MORE = 6;
+const MAX_GRID_PAGES = 5;
+const BASE_URL = import.meta.env.BASE_URL || '/';
+
+function resolveMoreHref(rawHref, morePath) {
+  const normalizedBase = BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`;
+  if (rawHref !== null) {
+    const trimmed = rawHref.trim();
+    if (!trimmed) return null;
+    if (/^(?:https?:)?\/\/|^\/|^#/.test(trimmed)) return trimmed;
+    return `${normalizedBase}${trimmed.replace(/^\.?\//, '')}`;
+  }
+  if (!morePath) return null;
+  return `${normalizedBase}${morePath.replace(/^\//, '')}`;
+}
 
 export class MediaCarousel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
+    this.requestId = 0;
+    this.currentPage = 1;
+    this.totalPages = 1;
+    this.nextRank = 1;
+    this.isLoadingMore = false;
+    this.seenIds = new Set();
+    this.genreMap = new Map();
+    this.resizeObserver = null;
   }
 
   get config() {
     return this.constructor.config;
+  }
+
+  get isGrid() {
+    return this.getAttribute('layout') === 'grid';
+  }
+
+  get headingText() {
+    return this.getAttribute('heading')?.trim() || this.config.heading;
+  }
+
+  get headingTag() {
+    return this.getAttribute('heading-level') === '1' ? 'h1' : 'h2';
+  }
+
+  get moreHref() {
+    if (this.isGrid) return null;
+    const rawAttr = this.hasAttribute('more-href') ? this.getAttribute('more-href') : null;
+    return resolveMoreHref(rawAttr, this.config.morePath);
   }
 
   connectedCallback() {
@@ -24,34 +66,172 @@ export class MediaCarousel extends HTMLElement {
     this.section = this.shadowRoot.querySelector('.carousel-section');
     this.list = this.shadowRoot.querySelector('.card-list');
     this.status = this.shadowRoot.querySelector('.status');
-    this.bindScrollButtons();
+    this.loadMoreBtn = this.shadowRoot.querySelector('.load-more-btn');
+    this.loadMoreError = this.shadowRoot.querySelector('.load-more-error');
+    this.gridLive = this.shadowRoot.querySelector('.grid-live');
+
+    if (this.isGrid) {
+      this.loadMoreBtn?.addEventListener('click', () => this.loadMore());
+    } else {
+      this.bindScrollButtons();
+    }
     this.load();
   }
 
+  disconnectedCallback() {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+  }
+
+  createSkeletonItem(extraClass = '') {
+    const li = document.createElement('li');
+    li.className = extraClass ? `card skeleton ${extraClass}` : 'card skeleton';
+    li.setAttribute('aria-hidden', 'true');
+    li.innerHTML = /* html */ `
+      <div class="skeleton-card">
+        <div class="skeleton-card__media"></div>
+        <div class="skeleton-card__body">
+          <span class="skeleton-card__line skeleton-card__line--title"></span>
+          <span class="skeleton-card__line skeleton-card__line--meta"></span>
+          <span class="skeleton-card__line skeleton-card__line--extra"></span>
+        </div>
+      </div>
+    `;
+    return li;
+  }
+
+  sortItems(results = []) {
+    return this.config.sortByPopularity === false
+      ? [...results]
+      : [...results].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  }
+
+  buildCards(results = []) {
+    const sorted = this.sortItems(results);
+    const cards = [];
+
+    for (const item of sorted) {
+      if (item?.id != null && this.seenIds.has(item.id)) continue;
+      if (item?.id != null) this.seenIds.add(item.id);
+      cards.push(this.createCard(item, this.nextRank++, this.genreMap));
+    }
+
+    return cards;
+  }
+
+  syncLoadMoreVisibility() {
+    if (!this.loadMoreBtn) return;
+    const hasMore = this.isGrid
+      && this.section?.dataset.state === 'ready'
+      && this.currentPage < this.totalPages;
+    this.loadMoreBtn.hidden = !hasMore;
+  }
+
   async load() {
+    const reqId = ++this.requestId;
+    this.currentPage = 1;
+    this.totalPages = 1;
+    this.nextRank = 1;
+    this.isLoadingMore = false;
+    this.seenIds.clear();
     this.showLoading();
+
     try {
-      const listPromise = api(this.config.listPath);
+      const listPromise = api(
+        this.config.listPath,
+        this.isGrid ? { params: { page: 1 } } : undefined
+      );
       const genresPromise = this.config.genresPath
         ? api(this.config.genresPath)
         : Promise.resolve(null);
       const [genresRes, { data }] = await Promise.all([genresPromise, listPromise]);
+      if (!this.isConnected || reqId !== this.requestId) return;
 
-      const genreMap = new Map(
-        (genresRes?.data?.genres || []).map(genre => [genre.id, genre.name])
+      this.genreMap = new Map(
+        (genresRes?.data?.genres || []).map((genre) => [genre.id, genre.name])
       );
-      const results = data.results || [];
-      const items = this.config.sortByPopularity === false
-        ? [...results]
-        : [...results].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+      this.currentPage = data?.page || 1;
+      this.totalPages = Math.min(data?.total_pages || 1, MAX_GRID_PAGES);
 
-      this.list.replaceChildren(...items.map((item, idx) => this.createCard(item, idx + 1, genreMap)));
-      this.list.scrollLeft = 0;
+      const cards = this.buildCards(data?.results || []);
+      this.list.replaceChildren(...cards);
+      if (!cards.length) {
+        this.currentPage = this.totalPages;
+      }
+
       this.setState('ready');
-      this.updateScrollButtons();
+      this.syncLoadMoreVisibility();
+      if (!this.isGrid) {
+        this.list.scrollLeft = 0;
+        this.updateScrollButtons();
+      }
     } catch (error) {
+      if (!this.isConnected || reqId !== this.requestId) return;
       console.error(`[${this.localName}] ${this.config.errorText}`, error);
       this.showError();
+    }
+  }
+
+  async loadMore() {
+    if (!this.isGrid || this.isLoadingMore || this.currentPage >= this.totalPages) return;
+
+    const reqId = this.requestId;
+    const nextPage = this.currentPage + 1;
+    this.isLoadingMore = true;
+
+    if (this.loadMoreBtn) {
+      this.loadMoreBtn.disabled = true;
+      this.loadMoreBtn.textContent = 'Cargando…';
+    }
+    if (this.loadMoreError) {
+      this.loadMoreError.hidden = true;
+      this.loadMoreError.textContent = '';
+    }
+
+    // Mostrar skeletons al final de la cuadrícula mientras llegan los nuevos resultados.
+    const skeletons = Array.from({ length: SKELETON_COUNT_LOAD_MORE }, () =>
+      this.createSkeletonItem('skeleton--more')
+    );
+    this.list.append(...skeletons);
+
+    try {
+      const { data } = await api(this.config.listPath, { params: { page: nextPage } });
+      if (!this.isConnected || reqId !== this.requestId) return;
+
+      skeletons.forEach((el) => el.remove());
+
+      const cards = this.buildCards(data?.results || []);
+      this.list.append(...cards);
+
+      this.currentPage = nextPage;
+      this.totalPages = Math.min(data?.total_pages || nextPage, MAX_GRID_PAGES);
+      if (!cards.length) {
+        this.currentPage = this.totalPages;
+      }
+
+      if (this.gridLive) {
+        const noun = this.config.mediaType === 'person' ? 'personas' : 'títulos';
+        this.gridLive.textContent = cards.length > 0
+          ? `Se cargaron ${cards.length} ${noun} más.`
+          : 'No hay más resultados disponibles.';
+      }
+    } catch (error) {
+      if (!this.isConnected || reqId !== this.requestId) return;
+      skeletons.forEach((el) => el.remove());
+      console.error(`[${this.localName}] Error al cargar más resultados:`, error);
+      if (this.loadMoreError) {
+        this.loadMoreError.textContent = 'No se pudieron cargar más resultados. Intenta de nuevo.';
+        this.loadMoreError.hidden = false;
+      }
+    } finally {
+      if (this.isConnected && reqId === this.requestId) {
+        this.isLoadingMore = false;
+        if (this.loadMoreBtn) {
+          this.loadMoreBtn.disabled = false;
+          this.loadMoreBtn.textContent = 'Cargar más';
+        }
+        this.syncLoadMoreVisibility();
+      }
     }
   }
 
@@ -62,31 +242,25 @@ export class MediaCarousel extends HTMLElement {
 
   showLoading() {
     this.status.replaceChildren();
-    const skeletons = Array.from({ length: SKELETON_COUNT }, () => {
-      const li = document.createElement('li');
-      li.className = 'card skeleton';
-      li.setAttribute('aria-hidden', 'true');
-      li.innerHTML = /* html */ `
-        <div class="skeleton-card">
-          <div class="skeleton-card__media"></div>
-          <div class="skeleton-card__body">
-            <span class="skeleton-card__line skeleton-card__line--title"></span>
-            <span class="skeleton-card__line skeleton-card__line--meta"></span>
-            <span class="skeleton-card__line skeleton-card__line--extra"></span>
-          </div>
-        </div>
-      `;
-      return li;
-    });
+    if (this.loadMoreBtn) this.loadMoreBtn.hidden = true;
+    if (this.loadMoreError) {
+      this.loadMoreError.hidden = true;
+      this.loadMoreError.textContent = '';
+    }
+    if (this.gridLive) this.gridLive.textContent = '';
+
+    const count = this.isGrid ? SKELETON_COUNT_GRID : SKELETON_COUNT_CAROUSEL;
+    const skeletons = Array.from({ length: count }, () => this.createSkeletonItem());
     this.list.replaceChildren(...skeletons);
     this.setState('loading');
   }
 
   showError() {
     this.list.replaceChildren();
+    if (this.loadMoreBtn) this.loadMoreBtn.hidden = true;
     this.status.innerHTML = /* html */ `
       <div class="error" role="alert">
-        <p>${this.config.errorText}</p>
+        <p>${escapeHtml(this.config.errorText)}</p>
         <button class="retry-btn" type="button">Reintentar</button>
       </div>
     `;
@@ -149,6 +323,8 @@ export class MediaCarousel extends HTMLElement {
   bindScrollButtons() {
     this.prevBtn = this.shadowRoot.querySelector('.row-btn.prev');
     this.nextBtn = this.shadowRoot.querySelector('.row-btn.next');
+    if (!this.prevBtn || !this.nextBtn) return;
+
     this.nextBtn.addEventListener('click', () => this.list.scrollBy({ left: this.list.clientWidth, behavior: 'smooth' }));
     this.prevBtn.addEventListener('click', () => this.list.scrollBy({ left: -this.list.clientWidth, behavior: 'smooth' }));
 
@@ -161,7 +337,8 @@ export class MediaCarousel extends HTMLElement {
       this.nextBtn.disabled = this.list.scrollLeft >= maxScroll - EDGE;
     };
     this.list.addEventListener('scroll', this.updateScrollButtons, { passive: true });
-    new ResizeObserver(this.updateScrollButtons).observe(this.list);
+    this.resizeObserver = new ResizeObserver(this.updateScrollButtons);
+    this.resizeObserver.observe(this.list);
   }
 
   render() {
@@ -170,21 +347,50 @@ export class MediaCarousel extends HTMLElement {
   }
 
   getTemplate() {
+    const safeHeading = escapeHtml(this.headingText);
+    const headingTag = this.headingTag;
+    const headingClass = headingTag === 'h1' ? 'carousel-heading carousel-heading--page' : 'carousel-heading';
+    const moreHref = this.moreHref;
+
+    const moreLinkHtml = moreHref
+      ? `<a class="more-link" href="${escapeHtml(moreHref)}" aria-label="Ver todo en ${safeHeading}">Ver todo</a>`
+      : '';
+
+    const controlsHtml = this.isGrid
+      ? ''
+      : /* html */ `
+          <div class="header-actions">
+            ${moreLinkHtml}
+            <!-- Mismos controles que el hero y las filas de la ventana de detalles -->
+            <div class="row-controls">
+              <button class="row-btn prev" type="button" aria-label="Anterior en ${safeHeading}">❮</button>
+              <button class="row-btn next" type="button" aria-label="Siguiente en ${safeHeading}">❯</button>
+            </div>
+          </div>
+        `;
+
+    const gridFooterHtml = this.isGrid
+      ? /* html */ `
+          <div class="grid-footer">
+            <p class="load-more-error" role="alert" hidden></p>
+            <button class="load-more-btn" type="button" hidden>Cargar más</button>
+            <div class="grid-live sr-only" aria-live="polite" aria-atomic="true"></div>
+          </div>
+        `
+      : '';
+
     const tpl = document.createElement('template');
     tpl.innerHTML = /* html */ `
-      <section class="carousel-section" data-state="loading" aria-busy="true" aria-labelledby="carousel-heading">
+      <section class="carousel-section ${this.isGrid ? 'carousel-section--grid' : ''}" data-state="loading" aria-busy="true" aria-labelledby="carousel-heading">
         <div class="carousel-header">
-          <h2 id="carousel-heading">${this.config.heading}</h2>
-          <!-- Mismos controles que el hero y las filas de la ventana de detalles -->
-          <div class="row-controls">
-            <button class="row-btn prev" type="button" aria-label="Anterior en ${this.config.heading}">❮</button>
-            <button class="row-btn next" type="button" aria-label="Siguiente en ${this.config.heading}">❯</button>
-          </div>
+          <${headingTag} id="carousel-heading" class="${headingClass}">${safeHeading}</${headingTag}>
+          ${controlsHtml}
         </div>
         <div class="carousel">
           <ul class="card-list"></ul>
         </div>
         <div class="status"></div>
+        ${gridFooterHtml}
       </section>
       <style>${MediaCarousel.styles}${this.constructor.extraStyles || ''}</style>
     `;
@@ -213,9 +419,63 @@ export class MediaCarousel extends HTMLElement {
       padding-inline: 5px;
     }
 
-    .carousel-section h2 {
+    .carousel-heading {
       margin: 0;
       font-size: clamp(1.6rem, 2vw, 2.4rem);
+    }
+
+    .carousel-heading--page {
+      position: relative;
+      padding-left: 1.4rem;
+      font-size: clamp(2.4rem, 3vw, 3.6rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    .carousel-heading--page::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0.14em;
+      bottom: 0.14em;
+      width: 4px;
+      border-radius: 2px;
+      background: linear-gradient(180deg, var(--secondary-light-color), var(--tertiary-light-color));
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 1.4rem;
+      flex-shrink: 0;
+    }
+
+    .more-link {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.45rem 1.1rem;
+      border: 1px solid rgba(184, 183, 248, 0.24);
+      border-radius: 999px;
+      color: var(--primary-light-color);
+      font-size: clamp(1.25rem, 1vw, 1.4rem);
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+    }
+
+    .more-link:focus-visible {
+      outline: 2px solid var(--secondary-light-color);
+      outline-offset: 3px;
+    }
+
+    @media (hover: hover) {
+      .more-link:hover {
+        border-color: var(--secondary-light-color);
+        background: rgba(184, 183, 248, 0.12);
+        color: var(--secondary-light-color);
+      }
     }
 
     .row-controls {
@@ -273,6 +533,106 @@ export class MediaCarousel extends HTMLElement {
     /* ≤768px: 2 items */
     @media (max-width: 768px) {
       .card { flex-basis: calc((100% - 1 * 1rem) / 2); }
+    }
+
+    /* Modo cuadrícula (páginas por sección) */
+    .carousel-section--grid .carousel-header {
+      padding-block: 2.8rem 1.2rem;
+    }
+
+    .carousel-section--grid .card-list {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 1.6rem 1.2rem;
+      overflow-x: visible;
+      scroll-snap-type: none;
+      margin-top: 0;
+    }
+
+    .carousel-section--grid .card {
+      flex: none;
+      width: auto;
+      scroll-snap-align: unset;
+    }
+
+    @media (max-width: 1440px) {
+      .carousel-section--grid .card-list {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 1200px) {
+      .carousel-section--grid .card-list {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 900px) {
+      .carousel-section--grid .card-list {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 600px) {
+      .carousel-section--grid .card-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1.2rem 1rem;
+      }
+    }
+
+    .grid-footer {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.2rem;
+      padding-block: 2.8rem 4.8rem;
+    }
+
+    .load-more-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 4.2rem;
+      padding: 0 2.6rem;
+      border: 1px solid var(--secondary-light-color);
+      border-radius: 0.6rem;
+      background-color: var(--secondary-light-color);
+      color: var(--primary-dark-color);
+      font: inherit;
+      font-size: 1.5rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+    }
+
+    .load-more-btn[hidden],
+    .load-more-error[hidden] {
+      display: none;
+    }
+
+    .load-more-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .load-more-btn:focus-visible {
+      outline: 2px solid var(--primary-light-color);
+      outline-offset: 3px;
+    }
+
+    @media (hover: hover) {
+      .load-more-btn:not(:disabled):hover {
+        background-color: var(--tertiary-light-color);
+        border-color: var(--tertiary-light-color);
+        transform: translateY(-1px);
+      }
+    }
+
+    .load-more-error {
+      margin: 0;
+      font-size: 1.4rem;
+      color: var(--primary-light-color);
+      text-align: center;
     }
 
     /* Tarjeta unificada de carrusel */
@@ -530,18 +890,25 @@ export class MediaCarousel extends HTMLElement {
 
       .media-card,
       .media-card__img,
-      .media-card__title {
+      .media-card__title,
+      .more-link,
+      .load-more-btn {
         transition: none;
       }
 
-      .media-card:hover .media-card__img {
+      .media-card:hover .media-card__img,
+      .load-more-btn:not(:disabled):hover {
         transform: none;
       }
     }
 
     @media (width <= 480px) {
-      .carousel-header {
+      .carousel-section:not(.carousel-section--grid) .carousel-header {
         padding-inline: 20px;
+      }
+
+      .header-actions {
+        gap: 0.8rem;
       }
     }
   `;

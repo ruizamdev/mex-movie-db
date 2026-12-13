@@ -1,5 +1,5 @@
 // Nombre: theHero.mjs
-// Carrusel hero de tendencias semanales (películas y series) con tráiler integrado y controles accesibles.
+// Carrusel hero reutilizable de tendencias (inicio, películas o series) con tráiler y controles accesibles.
 
 import { api, escapeHtml } from '../../constants.mjs';
 import { openDetails } from '../../router.mjs';
@@ -12,10 +12,37 @@ import {
 } from '../movie-details-window/ui.mjs';
 
 const SLIDE_DURATION_MS = 7000;
-const MAX_SLIDES = 5;
 const SWIPE_THRESHOLD_PX = 50;
 const YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{6,20}$/;
 const FOCUSABLE = 'a[href], button:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
+
+const SOURCE_CONFIGS = {
+  home: {
+    carouselLabel: 'Top películas y series',
+    pageHeading: null,
+    groupedThumbs: true,
+    sources: [
+      { mediaType: 'movie', listPath: '/trending/movie/day', groupLabel: 'Top Películas', limit: 3 },
+      { mediaType: 'tv', listPath: '/trending/tv/day', groupLabel: 'Top Series', limit: 3 },
+    ],
+  },
+  movie: {
+    carouselLabel: 'Top películas',
+    pageHeading: 'Películas en tendencia',
+    groupedThumbs: false,
+    sources: [
+      { mediaType: 'movie', listPath: '/trending/movie/day', groupLabel: 'Top Películas', limit: 5 },
+    ],
+  },
+  tv: {
+    carouselLabel: 'Top series',
+    pageHeading: 'Series en tendencia',
+    groupedThumbs: false,
+    sources: [
+      { mediaType: 'tv', listPath: '/trending/tv/day', groupLabel: 'Top Series', limit: 5 },
+    ],
+  },
+};
 
 const PAUSE_ICON = /* html */ `
   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -27,6 +54,20 @@ const PAUSE_ICON = /* html */ `
 const PLAY_ICON = /* html */ `
   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
     <path d="M8 5.5v13l11-6.5-11-6.5z"/>
+  </svg>
+`;
+
+const MOVIE_BADGE_ICON = /* html */ `
+  <svg class="hero-info__badge-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M7.5 5v14M16.5 5v14M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>
+`;
+
+const TV_BADGE_ICON = /* html */ `
+  <svg class="hero-info__badge-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3" y="6.5" width="18" height="12.5" rx="2.5" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M8.5 3.5 12 6.5l3.5-3M9 21h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>
 `;
 
@@ -70,8 +111,11 @@ function pickTrailer(videos = []) {
   return candidates[0];
 }
 
-function buildSlideModel(item, detail) {
-  const mediaType = item.media_type === 'tv' ? 'tv' : 'movie';
+function buildSlideModel(
+  item,
+  detail,
+  { mediaType, rank, groupLabel, groupIndex, groupTotal }
+) {
   const title = detail?.title ?? detail?.name ?? item.title ?? item.name ?? 'Sin título';
   const overview = (detail?.overview ?? item.overview ?? '').trim();
   const backdropPath = detail?.backdrop_path || item.backdrop_path;
@@ -100,7 +144,10 @@ function buildSlideModel(item, detail) {
   return {
     id: item.id,
     mediaType,
-    mediaLabel: mediaType === 'tv' ? 'Serie' : 'Película',
+    rank,
+    groupLabel,
+    groupIndex,
+    groupTotal,
     title,
     overview,
     backdropPath,
@@ -113,7 +160,26 @@ function buildSlideModel(item, detail) {
   };
 }
 
+function pickTopEntries(results, src) {
+  // Ordenar por popularidad descendente igual que MediaCarousel para conservar el mismo #1.
+  const sorted = [...(results || [])].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  const picked = sorted
+    .map((item, idx) => ({ item, rank: idx + 1, src }))
+    .filter(({ item }) => typeof item?.backdrop_path === 'string' && item.backdrop_path.trim())
+    .slice(0, src.limit);
+
+  return picked.map((entry, groupIndex) => ({
+    ...entry,
+    groupIndex,
+    groupTotal: picked.length,
+  }));
+}
+
 export class TheHero extends HTMLElement {
+  static get observedAttributes() {
+    return ['source'];
+  }
+
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
@@ -152,15 +218,35 @@ export class TheHero extends HTMLElement {
     this.onPointerCancel = this.onPointerCancel.bind(this);
   }
 
+  get sourceKey() {
+    const attr = this.getAttribute('source');
+    return Object.hasOwn(SOURCE_CONFIGS, attr) ? attr : 'home';
+  }
+
+  get sourceConfig() {
+    return SOURCE_CONFIGS[this.sourceKey];
+  }
+
+  attributeChangedCallback(name, oldValue, newValue) {
+    // Al actualizar un elemento ya presente en el HTML, este callback llega ANTES que
+    // connectedCallback: la carga inicial la hace connectedCallback cuando ya hay estructura.
+    if (name !== 'source' || oldValue === newValue || !this.isReady) return;
+    this.syncSourceUi();
+    this.populateSlider();
+  }
+
   connectedCallback() {
     this.render();
     this.cacheElements();
     this.bindEvents();
+    this.syncSourceUi();
     this.updatePauseButton();
+    this.isReady = true;
     this.populateSlider();
   }
 
   disconnectedCallback() {
+    this.isReady = false;
     this.clearAutoTimer();
     this.closeTrailer({ restoreFocus: false });
 
@@ -188,6 +274,7 @@ export class TheHero extends HTMLElement {
 
   cacheElements() {
     this.sliderContainer = this.shadowRoot.getElementById('heroSlider');
+    this.pageHeadingEl = this.shadowRoot.querySelector('.hero-page-heading');
     this.slidesContainer = this.shadowRoot.querySelector('.hero-slides');
     this.dockEl = this.shadowRoot.querySelector('.hero-dock');
     this.thumbsContainer = this.shadowRoot.querySelector('.hero-thumbs');
@@ -199,6 +286,24 @@ export class TheHero extends HTMLElement {
     this.trailerOverlay = this.shadowRoot.querySelector('.trailer-overlay');
     this.trailerFrameWrap = this.shadowRoot.querySelector('.trailer-frame-wrap');
     this.trailerCloseBtn = this.shadowRoot.querySelector('.trailer-close-btn');
+  }
+
+  syncSourceUi() {
+    if (!this.sliderContainer) return;
+    const cfg = this.sourceConfig;
+    this.sliderContainer.setAttribute('aria-label', cfg.carouselLabel);
+
+    if (cfg.pageHeading) {
+      if (!this.pageHeadingEl) {
+        this.pageHeadingEl = document.createElement('h1');
+        this.pageHeadingEl.className = 'hero-page-heading sr-only';
+        this.sliderContainer.prepend(this.pageHeadingEl);
+      }
+      this.pageHeadingEl.textContent = cfg.pageHeading;
+    } else if (this.pageHeadingEl) {
+      this.pageHeadingEl.remove();
+      this.pageHeadingEl = null;
+    }
   }
 
   bindEvents() {
@@ -384,30 +489,29 @@ export class TheHero extends HTMLElement {
 
   async populateSlider() {
     const reqId = ++this.requestId;
+    const { sources } = this.sourceConfig;
     this.showLoading();
 
     try {
-      const { data } = await api('/trending/all/week');
+      const listResponses = await Promise.allSettled(
+        sources.map((src) => api(src.listPath))
+      );
       if (!this.isConnected || reqId !== this.requestId) return;
 
-      const baseItems = (data?.results || [])
-        .filter(
-          (item) =>
-            (item?.media_type === 'movie' || item?.media_type === 'tv') &&
-            typeof item.backdrop_path === 'string' &&
-            item.backdrop_path.trim() &&
-            typeof item.overview === 'string' &&
-            item.overview.trim()
-        )
-        .slice(0, MAX_SLIDES);
+      const baseEntries = [];
+      listResponses.forEach((res, idx) => {
+        if (res.status !== 'fulfilled') return;
+        const picked = pickTopEntries(res.value?.data?.results, sources[idx]);
+        baseEntries.push(...picked);
+      });
 
-      if (!baseItems.length) {
-        throw new Error('Sin resultados válidos en tendencias semanales.');
+      if (!baseEntries.length) {
+        throw new Error('Sin resultados válidos en tendencias.');
       }
 
       const detailResults = await Promise.allSettled(
-        baseItems.map((item) =>
-          api(`/${item.media_type}/${item.id}`, {
+        baseEntries.map(({ item, src }) =>
+          api(`/${src.mediaType}/${item.id}`, {
             params: {
               append_to_response: 'images,videos',
               include_image_language: 'es,en,null',
@@ -419,15 +523,21 @@ export class TheHero extends HTMLElement {
 
       if (!this.isConnected || reqId !== this.requestId) return;
 
-      this.slidesData = baseItems.map((item, idx) => {
+      this.slidesData = baseEntries.map((entry, idx) => {
         const result = detailResults[idx];
         const detail = result.status === 'fulfilled' ? result.value?.data : null;
-        return buildSlideModel(item, detail);
+        return buildSlideModel(entry.item, detail, {
+          mediaType: entry.src.mediaType,
+          rank: entry.rank,
+          groupLabel: entry.src.groupLabel,
+          groupIndex: entry.groupIndex,
+          groupTotal: entry.groupTotal,
+        });
       });
 
       this.slidesContainer.replaceChildren(
         ...this.slidesData.map((slideData, index) =>
-          this.createSlide(slideData, index, this.slidesData.length)
+          this.createSlide(slideData, index)
         )
       );
       this.renderThumbnails();
@@ -445,12 +555,15 @@ export class TheHero extends HTMLElement {
     }
   }
 
-  createSlide(slideData, index, total) {
+  createSlide(slideData, index) {
     const slide = document.createElement('article');
     slide.className = 'hero-slide';
     slide.setAttribute('role', 'group');
     slide.setAttribute('aria-roledescription', 'diapositiva');
-    slide.setAttribute('aria-label', `${index + 1} de ${total}: ${slideData.title}`);
+    slide.setAttribute(
+      'aria-label',
+      `${slideData.groupLabel}, ${slideData.groupIndex + 1} de ${slideData.groupTotal}: ${slideData.title}`
+    );
 
     const safeTitle = escapeHtml(slideData.title);
     const w780 = img(slideData.backdropPath, 'w780');
@@ -507,6 +620,11 @@ export class TheHero extends HTMLElement {
         `
       : '';
 
+    const badgeIcon = slideData.mediaType === 'tv' ? TV_BADGE_ICON : MOVIE_BADGE_ICON;
+    const synopsisHtml = slideData.overview
+      ? `<p class="hero-info__synopsis">${escapeHtml(slideData.overview)}</p>`
+      : '';
+
     slide.innerHTML = /* html */ `
       <div class="hero-slide__media" aria-hidden="true">
         <img
@@ -520,12 +638,15 @@ export class TheHero extends HTMLElement {
       </div>
       <div class="hero-slide__content">
         <div class="hero-info">
-          <span class="hero-info__badge">
-            <strong>#${index + 1}</strong> · ${escapeHtml(slideData.mediaLabel)}
+          <span class="hero-info__badge hero-info__badge--${escapeHtml(slideData.mediaType)}">
+            ${badgeIcon}
+            <span>${escapeHtml(slideData.groupLabel)}</span>
+            <span class="hero-info__badge-sep" aria-hidden="true">·</span>
+            <strong>#${Number(slideData.rank)}</strong>
           </span>
           ${titleMarkup}
           ${metaHtml ? `<div class="hero-meta">${metaHtml}</div>` : ''}
-          <p class="hero-info__synopsis">${escapeHtml(slideData.overview)}</p>
+          ${synopsisHtml}
           <div class="hero-actions">
             <button
               class="hero-cta hero-cta--primary details-button"
@@ -570,35 +691,83 @@ export class TheHero extends HTMLElement {
     return slide;
   }
 
-  renderThumbnails() {
-    const buttons = this.slidesData.map((slideData, index) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'hero-thumb';
-      btn.setAttribute('aria-label', `Ir a la diapositiva ${index + 1}: ${slideData.title}`);
-      btn.title = slideData.title;
+  createThumbButton(slideData, index) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `hero-thumb hero-thumb--${slideData.mediaType}`;
+    btn.setAttribute(
+      'aria-label',
+      `Ir a ${slideData.groupLabel}, ${slideData.groupIndex + 1} de ${slideData.groupTotal}: ${slideData.title}`
+    );
+    btn.title = slideData.title;
 
-      const thumbUrl = img(slideData.backdropPath, 'w300');
-      const safeTitle = escapeHtml(slideData.title);
+    const thumbUrl = img(slideData.backdropPath, 'w300');
+    const safeTitle = escapeHtml(slideData.title);
 
-      btn.innerHTML = /* html */ `
-        <span class="hero-thumb__frame">
-          <img class="hero-thumb__img" src="${escapeHtml(thumbUrl)}" alt="" decoding="async" />
-          <span class="hero-thumb__title">${safeTitle}</span>
-          <span class="hero-thumb__track" aria-hidden="true">
-            <span class="hero-thumb__fill"></span>
-          </span>
+    btn.innerHTML = /* html */ `
+      <span class="hero-thumb__frame">
+        <img class="hero-thumb__img" src="${escapeHtml(thumbUrl)}" alt="" decoding="async" />
+        <span class="hero-thumb__title">${safeTitle}</span>
+        <span class="hero-thumb__track" aria-hidden="true">
+          <span class="hero-thumb__fill"></span>
         </span>
-      `;
+      </span>
+    `;
 
-      btn.addEventListener('click', () => this.goToSlide(index, { announce: true }));
-      btn.addEventListener('pointerenter', () => this.hydrateSlideImage(index));
-      btn.addEventListener('focus', () => this.hydrateSlideImage(index));
+    btn.addEventListener('click', () => this.goToSlide(index, { announce: true }));
+    btn.addEventListener('pointerenter', () => this.hydrateSlideImage(index));
+    btn.addEventListener('focus', () => this.hydrateSlideImage(index));
 
-      return btn;
+    return btn;
+  }
+
+  renderThumbnails() {
+    const { groupedThumbs } = this.sourceConfig;
+    this.thumbsContainer.classList.toggle('hero-thumbs--grouped', groupedThumbs);
+
+    if (!groupedThumbs) {
+      const buttons = this.slidesData.map((slideData, index) =>
+        this.createThumbButton(slideData, index)
+      );
+      this.thumbsContainer.replaceChildren(...buttons);
+      return;
+    }
+
+    // Agrupar miniaturas y barras móviles por tipo (Top Películas / Top Series).
+    const groups = [];
+    this.slidesData.forEach((slideData, index) => {
+      let group = groups.find((g) => g.mediaType === slideData.mediaType);
+      if (!group) {
+        group = {
+          mediaType: slideData.mediaType,
+          label: slideData.groupLabel,
+          buttons: [],
+        };
+        groups.push(group);
+      }
+      group.buttons.push(this.createThumbButton(slideData, index));
     });
 
-    this.thumbsContainer.replaceChildren(...buttons);
+    const groupEls = groups.map((group) => {
+      const wrap = document.createElement('div');
+      wrap.className = `hero-thumb-group hero-thumb-group--${group.mediaType}`;
+      wrap.setAttribute('role', 'group');
+      wrap.setAttribute('aria-label', group.label);
+
+      const label = document.createElement('span');
+      label.className = 'hero-thumb-group__label';
+      label.setAttribute('aria-hidden', 'true');
+      label.textContent = group.label;
+
+      const items = document.createElement('div');
+      items.className = 'hero-thumb-group__items';
+      items.append(...group.buttons);
+
+      wrap.append(label, items);
+      return wrap;
+    });
+
+    this.thumbsContainer.replaceChildren(...groupEls);
   }
 
   hydrateSlideImage(index) {
@@ -669,7 +838,7 @@ export class TheHero extends HTMLElement {
 
     if (announce && this.liveRegion) {
       const activeData = this.slidesData[index];
-      this.liveRegion.textContent = `Diapositiva ${index + 1} de ${total}: ${activeData.title}`;
+      this.liveRegion.textContent = `${activeData.groupLabel}, ${activeData.groupIndex + 1} de ${activeData.groupTotal}: ${activeData.title}`;
     }
 
     this.remainingMs = SLIDE_DURATION_MS;
@@ -752,6 +921,22 @@ export class TheHero extends HTMLElement {
     this.sliderContainer.setAttribute('aria-busy', 'true');
     if (this.liveRegion) this.liveRegion.textContent = '';
 
+    const { groupedThumbs, sources } = this.sourceConfig;
+    const phThumbsHtml = groupedThumbs
+      ? sources
+          .map(
+            (src) => /* html */ `
+              <div class="ph-thumb-group">
+                <span class="ph ph-group-label"></span>
+                <div class="ph-thumb-items">
+                  ${Array.from({ length: src.limit }, () => '<span class="ph ph-thumb"></span>').join('')}
+                </div>
+              </div>
+            `
+          )
+          .join('')
+      : Array.from({ length: sources[0].limit }, () => '<span class="ph ph-thumb"></span>').join('');
+
     this.slidesContainer.innerHTML = /* html */ `
       <div class="hero-placeholder" aria-hidden="true">
         <div class="hero-placeholder__info">
@@ -771,12 +956,8 @@ export class TheHero extends HTMLElement {
             <span class="ph ph-circle"></span>
             <span class="ph ph-circle"></span>
           </div>
-          <div class="ph-thumbs">
-            <span class="ph ph-thumb"></span>
-            <span class="ph ph-thumb"></span>
-            <span class="ph ph-thumb"></span>
-            <span class="ph ph-thumb"></span>
-            <span class="ph ph-thumb"></span>
+          <div class="ph-thumbs ${groupedThumbs ? 'ph-thumbs--grouped' : ''}">
+            ${phThumbsHtml}
           </div>
         </div>
       </div>
@@ -793,7 +974,7 @@ export class TheHero extends HTMLElement {
 
     this.slidesContainer.innerHTML = /* html */ `
       <div class="hero-error" role="alert">
-        <p>No se pudieron cargar los títulos destacados de la semana.</p>
+        <p>No se pudieron cargar los títulos destacados.</p>
         <button class="hero-cta hero-cta--primary retry-btn" type="button">Reintentar</button>
       </div>
     `;
@@ -808,6 +989,10 @@ export class TheHero extends HTMLElement {
   }
 
   getTemplate() {
+    const cfg = this.sourceConfig;
+    const pageHeadingHtml = cfg.pageHeading
+      ? `<h1 class="hero-page-heading sr-only">${escapeHtml(cfg.pageHeading)}</h1>`
+      : '';
     const tpl = document.createElement('template');
     tpl.innerHTML = /* html */ `
       <slot name="header"></slot>
@@ -815,11 +1000,12 @@ export class TheHero extends HTMLElement {
         class="hero-slider"
         id="heroSlider"
         aria-roledescription="carrusel"
-        aria-label="Destacados de la semana"
+        aria-label="${escapeHtml(cfg.carouselLabel)}"
         data-state="loading"
         data-paused="false"
         aria-busy="true"
       >
+        ${pageHeadingHtml}
         <div class="hero-slides"></div>
 
         <div class="hero-dock" hidden>
@@ -988,20 +1174,56 @@ export class TheHero extends HTMLElement {
       .hero-info__badge {
         display: inline-flex;
         align-items: center;
-        gap: 0.5rem;
-        padding: 0.45rem 1.1rem;
+        /* Funciona como título de la slide: distingue Top Películas / Top Series */
+        gap: 0.8rem;
+        width: fit-content;
+        padding: 0.65rem 1.5rem 0.65rem 1.25rem;
         border: 1px solid rgba(184, 183, 248, 0.35);
         border-radius: 999px;
-        background: rgba(23, 25, 52, 0.68);
+        background: rgba(23, 25, 52, 0.72);
         backdrop-filter: blur(8px);
-        font-size: 1.3rem;
-        font-weight: 600;
+        font-size: clamp(1.4rem, 1.15vw, 1.8rem);
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
         color: var(--primary-light-color);
         font-variant-numeric: tabular-nums;
       }
 
       .hero-info__badge strong {
+        font-size: 1.25em;
+        letter-spacing: 0.02em;
+      }
+
+      .hero-info__badge-icon {
+        width: 1.15em;
+        height: 1.15em;
+        flex-shrink: 0;
+      }
+
+      .hero-info__badge-sep {
+        opacity: 0.55;
+      }
+
+      .hero-info__badge--movie {
+        border-color: rgba(184, 183, 248, 0.44);
+        background: rgba(23, 25, 52, 0.74);
+      }
+
+      .hero-info__badge--movie .hero-info__badge-icon,
+      .hero-info__badge--movie strong {
         color: var(--secondary-light-color);
+        font-weight: 700;
+      }
+
+      .hero-info__badge--tv {
+        border-color: rgba(203, 141, 236, 0.48);
+        background: rgba(34, 18, 48, 0.74);
+      }
+
+      .hero-info__badge--tv .hero-info__badge-icon,
+      .hero-info__badge--tv strong {
+        color: var(--tertiary-light-color);
         font-weight: 700;
       }
 
@@ -1166,17 +1388,55 @@ export class TheHero extends HTMLElement {
 
       .hero-thumbs {
         display: flex;
+        align-items: flex-end;
+        gap: 0.8rem;
+      }
+
+      .hero-thumbs--grouped {
+        gap: 1.6rem;
+      }
+
+      .hero-thumb-group {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.5rem;
+      }
+
+      .hero-thumb-group__label {
+        font-size: 1.15rem;
+        font-weight: 600;
+        line-height: 1.2;
+        color: var(--primary-light-color);
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
+      }
+
+      .hero-thumb-group--movie .hero-thumb-group__label {
+        color: var(--secondary-light-color);
+      }
+
+      .hero-thumb-group--tv .hero-thumb-group__label {
+        color: var(--tertiary-light-color);
+      }
+
+      .hero-thumb-group__items {
+        display: flex;
         align-items: stretch;
         gap: 0.8rem;
       }
 
       .hero-thumb {
+        --thumb-accent: var(--secondary-light-color);
         padding: 0;
         border: none;
         background: transparent;
         color: inherit;
         font: inherit;
         cursor: pointer;
+      }
+
+      .hero-thumb--tv {
+        --thumb-accent: var(--tertiary-light-color);
       }
 
       .hero-thumb__frame {
@@ -1192,9 +1452,13 @@ export class TheHero extends HTMLElement {
         transition: opacity 160ms ease, border-color 160ms ease, transform 160ms ease;
       }
 
+      .hero-thumbs--grouped .hero-thumb__frame {
+        width: clamp(5.8rem, 5.8vw, 9.4rem);
+      }
+
       .hero-thumb.is-active .hero-thumb__frame {
         opacity: 1;
-        border-color: var(--secondary-light-color);
+        border-color: var(--thumb-accent);
         box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
       }
 
@@ -1233,7 +1497,7 @@ export class TheHero extends HTMLElement {
         display: block;
         width: 100%;
         height: 100%;
-        background: var(--secondary-light-color);
+        background: var(--thumb-accent);
         transform-origin: left center;
         transform: scaleX(0);
       }
@@ -1252,7 +1516,7 @@ export class TheHero extends HTMLElement {
       }
 
       .hero-thumb:focus-visible {
-        outline: 2px solid var(--secondary-light-color);
+        outline: 2px solid var(--thumb-accent);
         outline-offset: 3px;
         border-radius: 0.6rem;
       }
@@ -1264,7 +1528,7 @@ export class TheHero extends HTMLElement {
           transform: translateY(-2px);
         }
         .hero-thumb.is-active:hover .hero-thumb__frame {
-          border-color: var(--secondary-light-color);
+          border-color: var(--thumb-accent);
         }
       }
 
@@ -1369,6 +1633,27 @@ export class TheHero extends HTMLElement {
       }
 
       .ph-thumbs {
+        display: flex;
+        gap: 0.8rem;
+      }
+
+      .ph-thumbs--grouped {
+        gap: 1.6rem;
+      }
+
+      .ph-thumb-group {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.5rem;
+      }
+
+      .ph-group-label {
+        width: 7.4rem;
+        height: 1.3rem;
+      }
+
+      .ph-thumb-items {
         display: flex;
         gap: 0.8rem;
       }
@@ -1498,6 +1783,22 @@ export class TheHero extends HTMLElement {
           align-items: center;
         }
 
+        .hero-thumbs--grouped {
+          gap: 1.4rem;
+        }
+
+        .hero-thumb-group__label,
+        .ph-group-label {
+          display: none;
+        }
+
+        .hero-thumb-group__items,
+        .ph-thumb-items {
+          display: flex;
+          gap: 0.6rem;
+          align-items: center;
+        }
+
         .hero-thumb {
           display: flex;
           align-items: center;
@@ -1509,7 +1810,8 @@ export class TheHero extends HTMLElement {
           display: none;
         }
 
-        .hero-thumb__frame {
+        .hero-thumb__frame,
+        .hero-thumbs--grouped .hero-thumb__frame {
           width: 2rem;
           height: 0.5rem;
           aspect-ratio: auto;
@@ -1546,6 +1848,10 @@ export class TheHero extends HTMLElement {
           flex-direction: row-reverse;
           align-items: center;
           justify-content: space-between;
+        }
+
+        .ph-thumbs--grouped {
+          gap: 1.4rem;
         }
 
         .ph-circle { width: 3rem; height: 3rem; }

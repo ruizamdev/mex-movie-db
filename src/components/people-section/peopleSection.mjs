@@ -10,6 +10,7 @@ export class PeopleSection extends MediaCarousel {
   static config = {
     heading: 'Personas en Tendencia',
     mediaType: 'person',
+    morePath: 'personas/',
     listPath: '/trending/person/week',
     errorText: 'No se pudieron cargar las personas en tendencia.',
     sortByPopularity: false,

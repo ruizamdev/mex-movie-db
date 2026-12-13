@@ -42,6 +42,12 @@ main {
   background-image: linear-gradient(to bottom, #000000, #12060d, #1a0c19, #1c1225, #171934);
 }
 
+/* Páginas sin hero: librar el header fijo y empujar el footer al fondo */
+.page-main--no-hero {
+  min-height: 90vh;
+  padding-top: 12rem;
+}
+
 footer {
   display: flex;
   align-items: end;
@@ -52,6 +58,11 @@ footer {
   background-color: var(--primary-dark-color);
 }
 
+.footer-credit {
+  font-size: 1.17em;
+  font-weight: 700;
+}
+
 header-navbar {
   padding-inline: 50px;
 }
@@ -60,13 +71,10 @@ header-navbar {
   header-navbar {
     padding-inline: 30px;
   }
-}
 
-/* Secciones destino del menú: no quedar debajo del header fijo */
-#peliculas,
-#series,
-#personas {
-  scroll-margin-top: 90px;
+  .page-main--no-hero {
+    padding-top: 10.4rem;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -81,6 +89,15 @@ html.modal-open {
 }
 
 /* Reservar espacio mientras cargan los módulos JS (evita que el footer salte arriba) */
+header-navbar:not(:defined) {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 120px;
+}
+
 the-hero:not(:defined) {
   display: block;
   min-height: 92vh;
@@ -91,4 +108,10 @@ series-section:not(:defined),
 people-section:not(:defined) {
   display: block;
   min-height: 420px;
+}
+
+trending-section[layout="grid"]:not(:defined),
+series-section[layout="grid"]:not(:defined),
+people-section[layout="grid"]:not(:defined) {
+  min-height: 75vh;
 }

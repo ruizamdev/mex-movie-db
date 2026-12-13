@@ -1,24 +1,70 @@
 /* Navbar component para Mex Movie DB Site */
 
+const rawBase = import.meta.env.BASE_URL || '/';
+const BASE_URL = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
+const NAV_ITEMS = [
+  { key: 'peliculas', label: 'Películas', path: 'peliculas/' },
+  { key: 'series', label: 'Series', path: 'series/' },
+  { key: 'personas', label: 'Personas', path: 'personas/' },
+];
+
+function resolveCurrentPage(pathname = window.location.pathname) {
+  const baseNoSlash = BASE_URL.slice(0, -1);
+  let relative = '';
+
+  if (pathname.startsWith(BASE_URL)) {
+    relative = pathname.slice(BASE_URL.length);
+  } else if (baseNoSlash && pathname === baseNoSlash) {
+    relative = '';
+  } else {
+    relative = pathname.replace(/^\//, '');
+  }
+
+  relative = relative
+    .replace(/\/index\.html$/, '')
+    .replace(/^index\.html$/, '')
+    .replace(/\/+$/, '');
+
+  if (relative === 'peliculas') return 'peliculas';
+  if (relative === 'series') return 'series';
+  if (relative === 'personas') return 'personas';
+  return 'home';
+}
+
 export class HeaderNavbar extends HTMLElement {
   constructor() {
     super();
-    this.attachShadow({mode: 'open'});
+    this.attachShadow({ mode: 'open' });
     this.onKeydown = this.onKeydown.bind(this);
-  };
+    this.onDocumentClick = this.onDocumentClick.bind(this);
+    this.onResize = this.onResize.bind(this);
+    this.onScroll = this.onScroll.bind(this);
+  }
 
-  getTemplate(){
+  getTemplate() {
+    const currentPage = resolveCurrentPage();
+    const logoTag = currentPage === 'home' ? 'h1' : 'span';
+
+    const desktopLinks = NAV_ITEMS.map(({ key, label, path }) => {
+      const currentAttr = currentPage === key ? ' aria-current="page"' : '';
+      return `<li><a class="navbar-item" href="${BASE_URL}${path}"${currentAttr}>${label}</a></li>`;
+    }).join('');
+
+    const mobileLinks = NAV_ITEMS.map(({ key, label, path }) => {
+      const currentAttr = currentPage === key ? ' aria-current="page"' : '';
+      return `<a href="${BASE_URL}${path}"${currentAttr}>${label}</a>`;
+    }).join('');
+
     const headerNavbar = document.createElement('template');
     headerNavbar.innerHTML = /* html */`
-      <a class="header-logo" href="#" aria-label="Mex Movie DB, ir al inicio">
-        <h1 class="header-title" aria-hidden="true"></h1>
+      <a class="header-logo" href="${BASE_URL}" aria-label="Mex Movie DB, ir al inicio">
+        <${logoTag} class="header-title" aria-hidden="true"></${logoTag}>
       </a>
 
       <nav class="navbar-container" aria-label="Principal">
         <ul class="navbar">
-          <li><a class="navbar-item" href="#peliculas">Películas</a></li>
-          <li><a class="navbar-item" href="#series">Series</a></li>
-          <li><a class="navbar-item" href="#personas">Personas</a></li>
+          ${desktopLinks}
         </ul>
       </nav>
 
@@ -46,9 +92,7 @@ export class HeaderNavbar extends HTMLElement {
       </button>
 
       <nav id="mobile-menu" class="mobile-menu" aria-label="Menú" hidden>
-        <a href="#peliculas">Películas</a>
-        <a href="#series">Series</a>
-        <a href="#personas">Personas</a>
+        ${mobileLinks}
         <span class="soon-label">Búsqueda · Próximamente</span>
         <span class="soon-label">Favoritos · Próximamente</span>
       </nav>
@@ -58,22 +102,11 @@ export class HeaderNavbar extends HTMLElement {
     </style>
     `;
     return headerNavbar;
-  };
+  }
 
-  getStyles (){
-    return  /* css */ `
+  getStyles() {
+    return /* css */ `
       :host {
-        --primary-dark-color: #171934;
-        --secondary-dark-color: #77767c;
-        --tertiary-light-color: #b8b7f8;
-        --secondary-light-color: #cb8dec;
-        --primary-light-color: #e8ddff;
-        --white: #e2e2e2;
-
-        /* fuentes */
-        --font: "Inter", sans-serif;
-        --font-logo: "Righteous", sans-serif;
-
         font-size: 62.5%;
 
         position: fixed;
@@ -146,9 +179,26 @@ export class HeaderNavbar extends HTMLElement {
       }
 
       .navbar-item {
+        position: relative;
         display: inline-block;
+        padding-block: 4px;
         letter-spacing: inherit;
         transition: transform 300ms, color 300ms;
+      }
+
+      .navbar-item[aria-current="page"] {
+        color: var(--secondary-light-color);
+      }
+
+      .navbar-item[aria-current="page"]::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -2px;
+        height: 2px;
+        border-radius: 999px;
+        background-color: var(--secondary-light-color);
       }
 
       /* Funciones aún no disponibles */
@@ -204,6 +254,13 @@ export class HeaderNavbar extends HTMLElement {
         padding: 12px 24px;
       }
 
+      .mobile-menu a[aria-current="page"] {
+        color: var(--secondary-light-color);
+        font-weight: 600;
+        background: rgba(184, 183, 248, 0.1);
+        box-shadow: inset 3px 0 0 var(--secondary-light-color);
+      }
+
       .mobile-menu .soon-label {
         font-size: 1.5rem;
         opacity: 0.5;
@@ -255,28 +312,51 @@ export class HeaderNavbar extends HTMLElement {
           color: var(--secondary-light-color);
         }
       }
+
+      @media (prefers-reduced-motion: reduce) {
+        :host,
+        .header-title,
+        .navbar-item,
+        .icon-btn svg {
+          transition: none;
+        }
+      }
     `;
-  };
-
-  render(){
-    this.shadowRoot.innerHTML = '';
-    this.shadowRoot.appendChild(this.getTemplate().content.cloneNode(true));
-  };
-
-  setResponsive(elementToChange){
-    const element = this.shadowRoot.querySelector(elementToChange);
-    element.textContent = window.innerWidth > 768 ? 'mex' : 'm';
   }
 
-  changeResponsive(elementChangedSelector){
-    window.addEventListener('resize', () => {
-      this.setResponsive(elementChangedSelector);
-      // Al pasar a escritorio el menú móvil deja de tener sentido.
-      if (window.innerWidth > 768) this.toggleMobileMenu(false);
-    });
-  };
+  render() {
+    this.shadowRoot.innerHTML = '';
+    this.shadowRoot.appendChild(this.getTemplate().content.cloneNode(true));
+  }
 
-  toggleMobileMenu(open){
+  setResponsive(elementToChange) {
+    const element = this.shadowRoot.querySelector(elementToChange);
+    if (element) {
+      element.textContent = window.innerWidth > 768 ? 'mex' : 'm';
+    }
+  }
+
+  onResize() {
+    this.setResponsive('.header-title');
+    // Al pasar a escritorio el menú móvil deja de tener sentido.
+    if (window.innerWidth > 768) this.toggleMobileMenu(false);
+  }
+
+  onDocumentClick(e) {
+    if (!e.composedPath().includes(this)) this.toggleMobileMenu(false);
+  }
+
+  onScroll() {
+    if (window.scrollY >= 50) {
+      this.classList.add('header-container--scrolled');
+      this.style.height = '90px';
+    } else {
+      this.classList.remove('header-container--scrolled');
+      this.style.height = '120px';
+    }
+  }
+
+  toggleMobileMenu(open) {
     const button = this.shadowRoot.querySelector('.mobile-menu-btn');
     const menu = this.shadowRoot.querySelector('.mobile-menu');
     const isOpen = open ?? menu.hidden;
@@ -285,7 +365,7 @@ export class HeaderNavbar extends HTMLElement {
     button.setAttribute('aria-label', isOpen ? 'Cerrar menú' : 'Abrir menú');
   }
 
-  onKeydown(e){
+  onKeydown(e) {
     const menu = this.shadowRoot.querySelector('.mobile-menu');
     if (e.key === 'Escape' && !menu.hidden) {
       this.toggleMobileMenu(false);
@@ -293,39 +373,31 @@ export class HeaderNavbar extends HTMLElement {
     }
   }
 
-  interaction(){
+  interaction() {
     this.shadowRoot.querySelector('.mobile-menu-btn')
       .addEventListener('click', () => this.toggleMobileMenu());
 
     // Elegir una sección cierra el menú.
     this.shadowRoot.querySelectorAll('.mobile-menu a')
-      .forEach(link => link.addEventListener('click', () => this.toggleMobileMenu(false)));
+      .forEach((link) => link.addEventListener('click', () => this.toggleMobileMenu(false)));
 
-    // Clic fuera del header cierra el menú.
-    document.addEventListener('click', (e) => {
-      if (!e.composedPath().includes(this)) this.toggleMobileMenu(false);
-    });
-
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('scroll', this.onScroll, { passive: true });
+    document.addEventListener('click', this.onDocumentClick);
     document.addEventListener('keydown', this.onKeydown);
   }
 
-  navbarScrollTransform () {
-    window.addEventListener('scroll', () => {
-      if (window.scrollY >= 50) {
-        this.classList.add('header-container--scrolled');
-        this.style.height = '90px';
-      } else {
-        this.classList.remove('header-container--scrolled');
-        this.style.height = '120px';
-      };
-    }, { passive: true });
-  };
-
-  connectedCallback(){
+  connectedCallback() {
     this.render();
     this.setResponsive('.header-title');
-    this.changeResponsive('.header-title');
+    this.onScroll();
     this.interaction();
-    this.navbarScrollTransform();
-  };
-};
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('scroll', this.onScroll);
+    document.removeEventListener('click', this.onDocumentClick);
+    document.removeEventListener('keydown', this.onKeydown);
+  }
+}
