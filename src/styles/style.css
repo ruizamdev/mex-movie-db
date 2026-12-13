@@ -49,3 +49,36 @@ header-navbar {
     padding-inline: 30px;
   }
 }
+
+body {
+  background-color: #000;
+}
+
+/* Secciones destino del menú: no quedar debajo del header fijo */
+#peliculas,
+#series {
+  scroll-margin-top: 90px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* La ventana de detalles bloquea el scroll sin mover la página */
+html.modal-open {
+  overflow: hidden;
+}
+
+/* Reservar espacio mientras cargan los módulos JS (evita que el footer salte arriba) */
+the-hero:not(:defined) {
+  display: block;
+  min-height: 92vh;
+}
+
+trending-section:not(:defined),
+series-section:not(:defined) {
+  display: block;
+  min-height: 420px;
+}

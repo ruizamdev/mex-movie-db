@@ -1,0 +1,44 @@
+# mex-movie-db — ambiente de desarrollo local detrás del Traefik global (patrón de infra-docker).
+#
+# Requisitos (una vez por máquina): red externa `proxy` y Traefik global levantado
+#   docker network create proxy
+#   docker compose -f <infra-docker>/traefik/compose.yml up -d
+#
+# Uso:
+#   pnpm install                              # en el host (el contenedor usa estos node_modules)
+#   docker compose -f compose.dev.yml up -d
+#   http://mex-movie-db.localhost             (DEV_HOST opcional en .env)
+#
+# Sitio estático (Vite, sin backend): un solo servicio en la red `proxy`.
+# El código se monta desde el repo: el dev server de Vite hace hot reload.
+name: mex-movie-db
+
+services:
+  web:
+    image: node:22.22.0-bookworm
+    container_name: mex-movie-db-web
+    user: node
+    working_dir: /app
+    init: true
+    restart: unless-stopped
+    command: ["node_modules/.bin/vite", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]
+    environment:
+      NODE_ENV: development
+      TZ: America/Mexico_City
+      DEV_HOST: ${DEV_HOST:-mex-movie-db.localhost}
+      # El navegador entra por Traefik (:80), no por el puerto interno de Vite.
+      HMR_CLIENT_PORT: "80"
+    volumes:
+      - ./:/app
+    networks: [proxy]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.services.mex-movie-db-web.loadbalancer.server.port=5173"
+      - "traefik.http.routers.mex-movie-db-web.rule=Host(`${DEV_HOST:-mex-movie-db.localhost}`)"
+      - "traefik.http.routers.mex-movie-db-web.entrypoints=${TRAEFIK_ENTRYPOINT:-web}"
+      - "traefik.http.routers.mex-movie-db-web.service=mex-movie-db-web"
+
+networks:
+  proxy:
+    external: true

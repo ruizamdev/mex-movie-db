@@ -1,10 +1,10 @@
 // Nombre: theHero.mjs
 
-import { api, setPreviousHash } from  '../../constants.mjs';
-import { createMovieDetailsWindow } from '../movie-details-window/createMovieDetailsWindow.mjs';
+import { api, escapeHtml } from '../../constants.mjs';
+import { openDetails } from '../../router.mjs';
 
 export class TheHero extends HTMLElement {
-  
+
   constructor(){
     super();
     this.attachShadow({mode: 'open'});
@@ -22,14 +22,19 @@ export class TheHero extends HTMLElement {
 
   connectedCallback(){
     this.render();
-    requestAnimationFrame(() => {
-      this.sliderContainer = this.shadowRoot.getElementById('heroSlider');
-      this.populateSlider();
-      this.sliderContainer.addEventListener('mouseenter', this.pauseSlider);
-      this.sliderContainer.addEventListener('mouseleave', this.resumeSlider);
-      this.sliderContainer.addEventListener('touchstart', this.pauseSlider);
-      this.sliderContainer.addEventListener('touchend', this.resumeSlider);
-    });
+    this.sliderContainer = this.shadowRoot.getElementById('heroSlider');
+    this.sliderContainer.addEventListener('mouseenter', this.pauseSlider);
+    this.sliderContainer.addEventListener('mouseleave', this.resumeSlider);
+    this.sliderContainer.addEventListener('touchstart', this.pauseSlider, { passive: true });
+    this.sliderContainer.addEventListener('touchend', this.resumeSlider);
+    // Con teclado: no cambiar de slide mientras el foco está dentro.
+    this.sliderContainer.addEventListener('focusin', this.pauseSlider);
+    this.sliderContainer.addEventListener('focusout', this.resumeSlider);
+    this.populateSlider();
+  }
+
+  disconnectedCallback(){
+    clearInterval(this.slideInterval);
   }
 
   createSlide(movie, counter) {
@@ -37,69 +42,99 @@ export class TheHero extends HTMLElement {
     slide.classList.add('hero-slide');
 
     // obtener generos de la pelicula
-    const genreNames = (movie.genre_ids || []).map(id => this.genreMap.get(id) || 'Desconocido').join(', ');
+    const genreNames = escapeHtml(
+      (movie.genre_ids || []).map(id => this.genreMap.get(id) || 'Desconocido').join(', ')
+    );
+    const title = escapeHtml(movie.title);
 
-    slide.style.backgroundImage = `url(https://image.tmdb.org/t/p/original${movie.backdrop_path})`;
+    // El degradado inferior va en el fondo de la slide, detrás del texto,
+    // para fundir con la página sin oscurecer el contenido.
+    slide.style.backgroundImage =
+      `linear-gradient(to top, #000 0%, transparent 45%), url(https://image.tmdb.org/t/p/original${movie.backdrop_path})`;
 
     slide.innerHTML = /* html */ `
-      <div id="hero-info" class="hero-info-container">
+      <div class="hero-info-container">
         <span class="hero-info__rank"><strong>#${counter}</strong> en tendencias</span>
-        <h2 class="hero-info__title">${movie.title}</h2>
+        <h2 class="hero-info__title">${title}</h2>
         <div class="movie-yearRate">
           <span class="hero-info__year">${movie.release_date ? new Date(movie.release_date).getFullYear() : '—'}</span>
           <span class="hero-info__rate">⭐ ${(movie.vote_average ?? 0).toFixed(1)}</span>
           <span class="hero-info__seasons">${movie.media_type === 'tv' ? movie.number_of_seasons + ' temporadas' : ''}</span>
           <span class="hero-info__genres">${genreNames}</span>
         </div>
-        <p class="hero-info__synopsis">${movie.overview ?? ''}</p>
-        <button class="hero-info__movie-btn details-button" id="${movie.id}">Ver detalles</button>
+        <p class="hero-info__synopsis">${escapeHtml(movie.overview ?? '')}</p>
+        <button class="hero-info__movie-btn details-button" type="button" aria-label="Ver detalles de ${title}">Ver detalles</button>
       </div>
     `;
+
+    slide.querySelector('.hero-info__movie-btn')
+      .addEventListener('click', () => openDetails(movie.id, 'movie'));
+
     return slide;
   }
 
   async populateSlider() {
+    this.showLoading();
     try {
-      const { data: genresData } = await api('/genre/movie/list');
+      const [{ data: genresData }, { data }] = await Promise.all([
+        api('/genre/movie/list'),
+        api('/trending/movie/day'),
+      ]);
       this.genreMap = new Map(genresData.genres.map(genre => [genre.id, genre.name]));
 
-      const { data } = await api('/trending/movie/day');
-      const moviesSorted = data.results.sort((a, b) => b.popularity - a.popularity);
+      const moviesSorted = [...data.results].sort((a, b) => b.popularity - a.popularity);
       const top5 = moviesSorted.slice(0, 5);
-      let counter = 0;
 
-      top5.forEach((movie, index) => {
-        counter++;
-        const slide = this.createSlide(movie, counter);
-        if (index === 0) slide.classList.add('active');
-        this.sliderContainer.appendChild(slide);
-      });
-
-      const detailsButtons = this.shadowRoot.querySelectorAll('.hero-info__movie-btn');
-      detailsButtons.forEach(button => {
-        button.addEventListener('click', () => {
-          setPreviousHash(location.hash);
-          const movieId = button.id;
-          location.hash = `#movie-${movieId}`;
-          createMovieDetailsWindow(movieId);
-        });
-      });
-
+      this.sliderContainer.replaceChildren(
+        ...top5.map((movie, index) => this.createSlide(movie, index + 1))
+      );
+      this.currentIndex = 0;
+      this.showSlide(0);
+      this.sliderContainer.removeAttribute('aria-busy');
       this.startAutoSlide();
     } catch (error) {
       console.error('[hero] No se pudo cargar el slider de tendencias:', error);
+      this.showError();
     }
+  }
+
+  showLoading() {
+    this.sliderContainer.setAttribute('aria-busy', 'true');
+    this.sliderContainer.innerHTML = /* html */ `
+      <div class="hero-placeholder" aria-hidden="true">
+        <span class="ph ph-rank"></span>
+        <span class="ph ph-title"></span>
+        <span class="ph ph-line"></span>
+        <span class="ph ph-line ph-short"></span>
+        <span class="ph ph-btn"></span>
+      </div>
+    `;
+  }
+
+  showError() {
+    this.sliderContainer.removeAttribute('aria-busy');
+    this.sliderContainer.innerHTML = /* html */ `
+      <div class="hero-error" role="alert">
+        <p>No se pudieron cargar las películas en tendencia.</p>
+        <button class="hero-info__movie-btn retry-btn" type="button">Reintentar</button>
+      </div>
+    `;
+    this.sliderContainer.querySelector('.retry-btn')
+      .addEventListener('click', () => this.populateSlider());
   }
 
   showSlide(index) {
     const slides = this.shadowRoot.querySelectorAll('.hero-slide');
     slides.forEach((slide, i) => {
-      slide.classList.remove('active');
-      if (i === index) slide.classList.add('active');
+      const isActive = i === index;
+      slide.classList.toggle('active', isActive);
+      // Las slides ocultas no deben recibir foco ni leerse con lector de pantalla.
+      slide.inert = !isActive;
     });
   }
 
   startAutoSlide() {
+    clearInterval(this.slideInterval);
     this.slideInterval = setInterval(() => {
       if (!this.isPaused) {
         const totalSlides = this.shadowRoot.querySelectorAll('.hero-slide').length;
@@ -114,7 +149,9 @@ export class TheHero extends HTMLElement {
     this.isPaused = true;
   }
 
-  resumeSlider() {
+  resumeSlider(e) {
+    // focusout hacia otro elemento de la misma slide: seguir en pausa.
+    if (e?.type === 'focusout' && this.sliderContainer.contains(e.relatedTarget)) return;
     this.isPaused = false;
   }
 
@@ -127,7 +164,7 @@ export class TheHero extends HTMLElement {
     const theHero = document.createElement('template');
     theHero.innerHTML = /* html */`
       <slot name="header"></slot>
-      <div class="hero-slider" id="heroSlider">
+      <div class="hero-slider" id="heroSlider" aria-roledescription="carrusel" aria-label="Películas en tendencia">
 
       </div>
       <style>
@@ -148,12 +185,8 @@ export class TheHero extends HTMLElement {
           --white: #e2e2e2;
           display: flex;
           flex-direction: column;
-          /* justify-content: end; */
           width: 100%;
-          background-image: url();
-          background-repeat: no-repeat;
-          background-size: cover;
-          background-position: center;
+          background-color: #000;
         }
         .hero-slider {
           position: relative;
@@ -166,23 +199,9 @@ export class TheHero extends HTMLElement {
           background: linear-gradient(
             to top,
             #000,
-            transparent
+            #101018
           );
           text-shadow: 1px 1px 3px rgb(0,0,0,0.35);
-        }
-
-        .hero-slider::after {
-          content: '';
-          position: absolute;
-          bottom: 0;
-          left: 0;
-          width: 100%;
-          height: 50%;
-          background-image: linear-gradient(
-            to top,
-            black,
-            transparent
-          );
         }
 
         .hero-slide.active {
@@ -191,7 +210,6 @@ export class TheHero extends HTMLElement {
         }
 
         .hero-info-container {
-          z-index: 3;
           display: flex;
           flex-direction: column;
           gap: 6px;
@@ -271,11 +289,16 @@ export class TheHero extends HTMLElement {
           box-shadow: 0px 10px 20px -18px rgb(0,0,0,0.35);
           transition: background 300ms, transform 300ms;
         }
+
+        .hero-info__movie-btn:focus-visible {
+          outline: 2px solid var(--white);
+          outline-offset: 3px;
+        }
+
         @media (hover: hover) {
           .hero-info__movie-btn:hover {
             transform: scale(1.03);
             background-color: var(--secondary-light-color);
-            
           }
           .hero-info__movie-btn:active {
             transform: scale(1.08);
@@ -284,15 +307,49 @@ export class TheHero extends HTMLElement {
           }
         }
 
+        /* Estado: cargando */
+        .hero-placeholder {
+          position: absolute;
+          left: 110px;
+          bottom: 45px;
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+          width: min(520px, 70%);
+        }
+
+        .ph {
+          display: block;
+          height: 1.6rem;
+          border-radius: 5px;
+          background: linear-gradient(90deg, #1a1a22 25%, #2a2a36 50%, #1a1a22 75%);
+          background-size: 200% 100%;
+          animation: shimmer 1.4s linear infinite;
+        }
+        .ph-rank  { width: 130px; height: 2.6rem; }
+        .ph-title { width: 90%; height: clamp(4rem, 5vw, 7rem); }
+        .ph-short { width: 60%; }
+        .ph-btn   { width: 150px; height: 42px; margin-block: 20px; }
+
+        @keyframes shimmer {
+          from { background-position: 200% 0; }
+          to { background-position: -200% 0; }
+        }
+
+        /* Estado: error */
+        .hero-error {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          height: 100%;
+          font-size: 1.8rem;
+          text-align: center;
+        }
+
         /* Media Queries */
 
-        /*  */
-
-        @media (width <= 601px) {
-          .hero-info-container {
-            padding: 20px 25px;
-          }
-        }
         @media (width <= 768px) {
           .hero-info-container {
             width: 100%;
@@ -303,6 +360,22 @@ export class TheHero extends HTMLElement {
             align-self: center;
             width: 100%;
           }
+          .hero-placeholder {
+            left: 35px;
+            right: 35px;
+            bottom: 30px;
+            width: auto;
+          }
+          .ph-btn { width: 100%; }
+        }
+        @media (width <= 601px) {
+          .hero-info-container {
+            padding: 20px 25px;
+          }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .ph { animation: none; }
         }
     `;
   }

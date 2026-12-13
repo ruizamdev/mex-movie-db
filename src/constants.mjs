@@ -10,14 +10,14 @@ const api = axios.create({
     }
 });
 
-let previousLocationHash;
-
-export function setPreviousHash(value){
-    previousLocationHash = value;
-}
-
-export function getPreviousHash(){
-    return previousLocationHash;
+// Escapa texto de la API antes de interpolarlo en plantillas HTML.
+export function escapeHtml(value = '') {
+    return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
 }
 
 export { api };
