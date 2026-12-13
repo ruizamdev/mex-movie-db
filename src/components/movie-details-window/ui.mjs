@@ -263,6 +263,50 @@ export function bindHorizontalRows(root) {
   });
 }
 
+export const rowButtonStyles = /* css */ `
+  .row-btn {
+    display: grid;
+    place-items: center;
+    width: 3.4rem;
+    height: 3.4rem;
+    border: 1px solid rgba(184, 183, 248, 0.22);
+    border-radius: 50%;
+    background: rgba(23, 25, 52, 0.7);
+    color: var(--white);
+    font-size: 1.4rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .row-btn:focus-visible {
+    outline: 2px solid var(--secondary-light-color);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) {
+    .row-btn:hover {
+      background: var(--secondary-light-color);
+      border-color: var(--secondary-light-color);
+      color: var(--primary-dark-color);
+    }
+  }
+
+  @media (max-width: 768px) {
+    .row-btn {
+      width: 3rem;
+      height: 3rem;
+      font-size: 1.2rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .row-btn {
+      transition: none;
+    }
+  }
+`;
+
 export const uiStyles = /* css */ `
   .img-placeholder {
     display: grid;
@@ -315,33 +359,7 @@ export const uiStyles = /* css */ `
     flex-shrink: 0;
   }
 
-  .row-btn {
-    display: grid;
-    place-items: center;
-    width: 3.4rem;
-    height: 3.4rem;
-    border: 1px solid rgba(184, 183, 248, 0.22);
-    border-radius: 50%;
-    background: rgba(23, 25, 52, 0.7);
-    color: var(--white);
-    font-size: 1.4rem;
-    line-height: 1;
-    cursor: pointer;
-    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
-  }
-
-  .row-btn:focus-visible {
-    outline: 2px solid var(--secondary-light-color);
-    outline-offset: 2px;
-  }
-
-  @media (hover: hover) {
-    .row-btn:hover {
-      background: var(--secondary-light-color);
-      border-color: var(--secondary-light-color);
-      color: var(--primary-dark-color);
-    }
-  }
+  ${rowButtonStyles}
 
   .h-scroll-list {
     display: flex;
@@ -849,12 +867,6 @@ export const uiStyles = /* css */ `
       font-size: 1.7rem;
     }
 
-    .row-btn {
-      width: 3rem;
-      height: 3rem;
-      font-size: 1.2rem;
-    }
-
     .h-scroll-list {
       gap: 1.2rem;
     }
@@ -864,7 +876,6 @@ export const uiStyles = /* css */ `
     .h-scroll-list {
       scroll-behavior: auto;
     }
-    .row-btn,
     .rec-card__media {
       transition: none;
     }

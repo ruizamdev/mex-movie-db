@@ -5,7 +5,7 @@
 
 import { api, escapeHtml } from '../../constants.mjs';
 import { openDetails } from '../../router.mjs';
-import { formatYear, renderImage } from '../movie-details-window/ui.mjs';
+import { formatYear, renderImage, rowButtonStyles } from '../movie-details-window/ui.mjs';
 
 const SKELETON_COUNT = 6;
 
@@ -48,6 +48,7 @@ export class MediaCarousel extends HTMLElement {
       this.list.replaceChildren(...items.map((item, idx) => this.createCard(item, idx + 1, genreMap)));
       this.list.scrollLeft = 0;
       this.setState('ready');
+      this.updateScrollButtons();
     } catch (error) {
       console.error(`[${this.localName}] ${this.config.errorText}`, error);
       this.showError();
@@ -146,10 +147,21 @@ export class MediaCarousel extends HTMLElement {
   }
 
   bindScrollButtons() {
-    this.shadowRoot.querySelector('.scroll-btn.next')
-      .addEventListener('click', () => this.list.scrollBy({ left: this.list.clientWidth, behavior: 'smooth' }));
-    this.shadowRoot.querySelector('.scroll-btn.prev')
-      .addEventListener('click', () => this.list.scrollBy({ left: -this.list.clientWidth, behavior: 'smooth' }));
+    this.prevBtn = this.shadowRoot.querySelector('.row-btn.prev');
+    this.nextBtn = this.shadowRoot.querySelector('.row-btn.next');
+    this.nextBtn.addEventListener('click', () => this.list.scrollBy({ left: this.list.clientWidth, behavior: 'smooth' }));
+    this.prevBtn.addEventListener('click', () => this.list.scrollBy({ left: -this.list.clientWidth, behavior: 'smooth' }));
+
+    // Deshabilitar la flecha que ya no lleva a ningún lado (inicio / final de la fila).
+    this.updateScrollButtons = () => {
+      // Tolerancia: scroll-snap + el relleno de la lista dejan unos px de holgura en los extremos.
+      const EDGE = 8;
+      const maxScroll = this.list.scrollWidth - this.list.clientWidth;
+      this.prevBtn.disabled = this.list.scrollLeft <= EDGE;
+      this.nextBtn.disabled = this.list.scrollLeft >= maxScroll - EDGE;
+    };
+    this.list.addEventListener('scroll', this.updateScrollButtons, { passive: true });
+    new ResizeObserver(this.updateScrollButtons).observe(this.list);
   }
 
   render() {
@@ -161,11 +173,16 @@ export class MediaCarousel extends HTMLElement {
     const tpl = document.createElement('template');
     tpl.innerHTML = /* html */ `
       <section class="carousel-section" data-state="loading" aria-busy="true" aria-labelledby="carousel-heading">
-        <h2 id="carousel-heading">${this.config.heading}</h2>
+        <div class="carousel-header">
+          <h2 id="carousel-heading">${this.config.heading}</h2>
+          <!-- Mismos controles que el hero y las filas de la ventana de detalles -->
+          <div class="row-controls">
+            <button class="row-btn prev" type="button" aria-label="Anterior en ${this.config.heading}">❮</button>
+            <button class="row-btn next" type="button" aria-label="Siguiente en ${this.config.heading}">❯</button>
+          </div>
+        </div>
         <div class="carousel">
-          <button class="scroll-btn prev" type="button" aria-label="Anterior">❮</button>
           <ul class="card-list"></ul>
-          <button class="scroll-btn next" type="button" aria-label="Siguiente">❯</button>
         </div>
         <div class="status"></div>
       </section>
@@ -187,34 +204,38 @@ export class MediaCarousel extends HTMLElement {
       width: 98%;
     }
 
+    .carousel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.6rem;
+      padding-block: 25px 4px;
+      padding-inline: 5px;
+    }
+
     .carousel-section h2 {
       margin: 0;
-      padding-block: 25px;
-      padding-inline-start: 5px;
       font-size: clamp(1.6rem, 2vw, 2.4rem);
+    }
+
+    .row-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      flex-shrink: 0;
+    }
+
+    ${rowButtonStyles}
+
+    .row-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+      pointer-events: none;
     }
 
     .carousel {
       position: relative;
     }
-
-    .scroll-btn {
-      position: absolute;
-      top: 50%;
-      width: 4rem;
-      height: 4rem;
-      transform: translateY(-50%);
-      background: rgba(0,0,0,0.5);
-      border: none;
-      border-radius: 50%;
-      color: var(--white);
-      font-size: 2rem;
-      cursor: pointer;
-      z-index: 2;
-    }
-
-    .scroll-btn.prev { left: 0.5rem; }
-    .scroll-btn.next { right: 0.5rem; }
 
     .card-list {
       display: flex;
@@ -472,7 +493,12 @@ export class MediaCarousel extends HTMLElement {
       to { background-position: -200% 0; }
     }
 
-    [data-state="loading"] .scroll-btn,
+    /* Mientras carga, los controles ocupan su lugar (sin salto de layout) */
+    [data-state="loading"] .row-controls {
+      visibility: hidden;
+    }
+
+    [data-state="error"] .row-controls,
     [data-state="error"] .carousel {
       display: none;
     }
@@ -514,7 +540,7 @@ export class MediaCarousel extends HTMLElement {
     }
 
     @media (width <= 480px) {
-      .carousel-section h2 {
+      .carousel-header {
         padding-inline: 20px;
       }
     }
