@@ -2,16 +2,24 @@
 // Ventana modal de detalles. La abre/cierra el router (src/router.mjs) según el hash.
 
 import { api, escapeHtml } from '../../constants.mjs';
-import { closeDetails } from '../../router.mjs';
+import { closeDetails, openDetails } from '../../router.mjs';
+import { bindHorizontalRows } from './ui.mjs';
+import { mediaViewStyles, renderMediaSkeleton, renderMediaView } from './views/mediaView.mjs';
 
-const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
+
+const APPEND_BY_TYPE = {
+  movie: 'credits,videos,recommendations,watch/providers,release_dates',
+  tv: 'aggregate_credits,videos,recommendations,watch/providers,content_ratings',
+};
 
 export class MovieDetailsWindow extends HTMLElement {
-
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
     this.requestId = 0;
+    this.currentMediaType = 'movie';
+    this.trailerTrigger = null;
     this.onKeydown = this.onKeydown.bind(this);
   }
 
@@ -33,41 +41,118 @@ export class MovieDetailsWindow extends HTMLElement {
     document.documentElement.classList.add('modal-open');
     document.addEventListener('keydown', this.onKeydown);
 
+    this.dialog = this.shadowRoot.querySelector('.dialog');
+    this.scrollContainer = this.shadowRoot.querySelector('.backdrop');
+    this.panel = this.shadowRoot.querySelector('.panel');
     this.closeButton = this.shadowRoot.querySelector('.close-btn');
-    this.closeButton.addEventListener('click', () => closeDetails());
-    // Clic fuera del contenido (en el fondo) cierra la ventana.
-    this.shadowRoot.querySelector('.backdrop').addEventListener('click', (e) => {
-      if (e.target === e.currentTarget || e.target.classList.contains('panel')) closeDetails();
-    });
-    this.closeButton.focus();
+    this.trailerOverlay = this.shadowRoot.querySelector('.trailer-overlay');
+    this.trailerFrameWrap = this.shadowRoot.querySelector('.trailer-frame-wrap');
+    this.trailerCloseBtn = this.shadowRoot.querySelector('.trailer-close-btn');
 
+    this.closeButton.addEventListener('click', () => closeDetails());
+    this.trailerCloseBtn.addEventListener('click', () => this.closeTrailer());
+
+    // Clic fuera del contenido (en el fondo) cierra la ventana o el tráiler.
+    this.scrollContainer.addEventListener('click', (e) => {
+      if (
+        e.target === e.currentTarget ||
+        e.target.classList.contains('panel') ||
+        e.target.classList.contains('media-view')
+      ) {
+        closeDetails();
+      }
+    });
+
+    this.trailerOverlay.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) {
+        this.closeTrailer();
+      }
+    });
+
+    this.panel.addEventListener('click', (e) => {
+      const trailerBtn = e.target.closest('.trailer-btn[data-trailer-key]');
+      if (trailerBtn) {
+        this.openTrailer(trailerBtn.dataset.trailerKey, trailerBtn.dataset.trailerTitle, trailerBtn);
+        return;
+      }
+
+      const recBtn = e.target.closest('.rec-card[data-rec-id]');
+      if (recBtn) {
+        const recId = recBtn.dataset.recId;
+        const recType = recBtn.dataset.recType || this.currentMediaType;
+        openDetails(recId, recType);
+      }
+    });
+
+    this.closeButton.focus();
     this.loadMovieDetails();
   }
 
   disconnectedCallback() {
+    this.closeTrailer({ restoreFocus: false });
     document.documentElement.classList.remove('modal-open');
     document.removeEventListener('keydown', this.onKeydown);
+  }
+
+  isTrailerOpen() {
+    return Boolean(this.trailerOverlay && !this.trailerOverlay.hidden);
+  }
+
+  openTrailer(key, title, triggerEl) {
+    if (!key || !/^[A-Za-z0-9_-]{6,20}$/.test(key)) return;
+
+    this.trailerTrigger = triggerEl || null;
+    const safeTitle = escapeHtml(title || 'Tráiler');
+    this.trailerFrameWrap.innerHTML = /* html */ `
+      <iframe
+        src="https://www.youtube-nocookie.com/embed/${escapeHtml(key)}?autoplay=1"
+        title="${safeTitle}"
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+        allowfullscreen
+      ></iframe>
+    `;
+    this.trailerOverlay.hidden = false;
+    this.trailerCloseBtn.focus();
+  }
+
+  closeTrailer({ restoreFocus = true } = {}) {
+    if (!this.trailerOverlay || this.trailerOverlay.hidden) return;
+
+    this.trailerFrameWrap.replaceChildren();
+    this.trailerOverlay.hidden = true;
+
+    if (restoreFocus && this.trailerTrigger?.isConnected) {
+      this.trailerTrigger.focus();
+    }
+    this.trailerTrigger = null;
   }
 
   onKeydown(e) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      closeDetails();
+      if (this.isTrailerOpen()) {
+        this.closeTrailer();
+      } else {
+        closeDetails();
+      }
       return;
     }
+
     if (e.key !== 'Tab') return;
 
-    // Mantener el foco dentro de la ventana.
-    const focusables = [...this.shadowRoot.querySelectorAll(FOCUSABLE)];
+    // Mantener el foco dentro del overlay de tráiler o del diálogo principal.
+    const scope = this.isTrailerOpen() ? this.trailerOverlay : this.dialog;
+    const focusables = [...scope.querySelectorAll(FOCUSABLE)].filter((el) => !el.closest('[hidden]'));
     if (!focusables.length) return;
+
     const first = focusables[0];
     const last = focusables.at(-1);
     const active = this.shadowRoot.activeElement;
 
-    if (e.shiftKey && (active === first || !active)) {
+    if (e.shiftKey && (active === first || !active || !scope.contains(active))) {
       e.preventDefault();
       last.focus();
-    } else if (!e.shiftKey && (active === last || !active)) {
+    } else if (!e.shiftKey && (active === last || !active || !scope.contains(active))) {
       e.preventDefault();
       first.focus();
     }
@@ -78,11 +163,25 @@ export class MovieDetailsWindow extends HTMLElement {
     const mediaType = this.getAttribute('media-type') ?? 'movie';
     if (!id) return;
 
+    this.currentMediaType = mediaType;
+    this.closeTrailer({ restoreFocus: false });
+
+    if (this.scrollContainer) {
+      this.scrollContainer.scrollTop = 0;
+    }
+
     const requestId = ++this.requestId;
     this.renderLoading();
 
+    const appendToResponse = APPEND_BY_TYPE[mediaType] ?? APPEND_BY_TYPE.movie;
+
     try {
-      const { data } = await api(`/${mediaType}/${id}`);
+      const { data } = await api(`/${mediaType}/${id}`, {
+        params: {
+          append_to_response: appendToResponse,
+          include_video_language: 'es,en,null',
+        },
+      });
       if (requestId !== this.requestId) return; // llegó una respuesta más reciente
       this.renderMovieDetails(data, mediaType);
     } catch (error) {
@@ -93,80 +192,29 @@ export class MovieDetailsWindow extends HTMLElement {
   }
 
   renderLoading() {
-    const dialog = this.shadowRoot.querySelector('.dialog');
-    dialog.setAttribute('aria-busy', 'true');
-    dialog.removeAttribute('aria-labelledby');
-    this.shadowRoot.querySelector('.panel').innerHTML = /* html */ `
-      <div class="state">
-        <span class="spinner" aria-hidden="true"></span>
-        <p>Cargando detalles…</p>
-      </div>
-    `;
+    this.dialog.setAttribute('aria-busy', 'true');
+    this.dialog.removeAttribute('aria-labelledby');
+    this.panel.innerHTML = renderMediaSkeleton();
   }
 
   renderError() {
-    const dialog = this.shadowRoot.querySelector('.dialog');
-    dialog.removeAttribute('aria-busy');
-    const panel = this.shadowRoot.querySelector('.panel');
-    panel.innerHTML = /* html */ `
+    this.dialog.removeAttribute('aria-busy');
+    this.dialog.removeAttribute('aria-labelledby');
+    this.panel.innerHTML = /* html */ `
       <div class="state" role="alert">
         <p>No se pudieron cargar los detalles. Revisa tu conexión e inténtalo de nuevo.</p>
         <button class="retry-btn" type="button">Reintentar</button>
       </div>
     `;
-    panel.querySelector('.retry-btn').addEventListener('click', () => this.loadMovieDetails());
+    this.panel.querySelector('.retry-btn').addEventListener('click', () => this.loadMovieDetails());
   }
 
   renderMovieDetails(data, mediaType = 'movie') {
-    const isTv = mediaType === 'tv';
-    const title = escapeHtml(data.title ?? data.name ?? '');
-    const originalTitle = escapeHtml(data.original_title ?? data.original_name ?? '');
-    const releaseDate = data.release_date ?? data.first_air_date;
-    const runtime = data.runtime ?? data.episode_run_time?.[0];
-    const genres = escapeHtml((data.genres || []).map(genre => genre.name).join(', '));
-    const companies = escapeHtml((data.production_companies || []).map(company => company.name).join(', '));
-
-    if (data.backdrop_path) {
-      this.style.backgroundImage = `url(https://image.tmdb.org/t/p/original${data.backdrop_path})`;
-    }
-
-    const dialog = this.shadowRoot.querySelector('.dialog');
-    dialog.removeAttribute('aria-busy');
-    dialog.setAttribute('aria-labelledby', 'details-title');
-
-    this.shadowRoot.querySelector('.panel').innerHTML = /* html */ `
-      <div class="movie-poster-container">
-        ${data.poster_path
-          ? `<img class="movie-poster" src="https://image.tmdb.org/t/p/w500${data.poster_path}" alt="Póster de ${title}"/>`
-          : ''}
-      </div>
-      <div class="movie-details">
-        <h2 id="details-title" class="movie-details__title">${title}</h2>
-        <div class="separator"></div>
-        <p class="movie-details__original-title"><i>Título original: ${originalTitle}</i></p>
-        <span>${isTv ? 'Primera emisión' : 'Fecha de estreno'}: ${this.dateFormat(releaseDate)}</span>
-        <span>Calificación: ⭐ ${(data.vote_average ?? 0).toFixed(1)}</span>
-        <span>Género: ${genres || '—'}</span>
-        <span>${isTv ? 'Duración por episodio' : 'Duración'}: ${runtime ? `${runtime} min.` : 'No disponible'}</span>
-        ${isTv && data.number_of_seasons ? `<span>Temporadas: ${data.number_of_seasons}</span>` : ''}
-        <p class="movie-details__overview">${escapeHtml(data.overview ?? '')}</p>
-        ${companies ? `<p class="movie-details__production"><span class="movie-details__production__title">Productoras:</span> ${companies}</p>` : ''}
-      </div>
-    `;
-  }
-
-  dateFormat(targetDate) {
-    if (!targetDate) return '—';
-
-    // "YYYY-MM-DD" se interpreta como UTC: formatear en UTC evita mostrar el día anterior.
-    const date = new Date(targetDate);
-    const options = {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'UTC'
-    };
-    return new Intl.DateTimeFormat('es-MX', options).format(date);
+    const { html } = renderMediaView(data, mediaType);
+    this.dialog.removeAttribute('aria-busy');
+    this.dialog.setAttribute('aria-labelledby', 'details-title');
+    this.panel.innerHTML = html;
+    bindHorizontalRows(this.panel);
   }
 
   getTemplate() {
@@ -174,13 +222,24 @@ export class MovieDetailsWindow extends HTMLElement {
     template.innerHTML = /* html */ `
       <div class="dialog" role="dialog" aria-modal="true" aria-label="Detalles">
         <button class="close-btn" type="button" aria-label="Cerrar detalles">
-          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <path d="M8.00386 9.41816C7.61333 9.02763 7.61334 8.39447 8.00386 8.00395C8.39438 7.61342 9.02755 7.61342 9.41807 8.00395L12.0057 10.5916L14.5907 8.00657C14.9813 7.61605 15.6144 7.61605 16.0049 8.00657C16.3955 8.3971 16.3955 9.03026 16.0049 9.42079L13.4199 12.0058L16.0039 14.5897C16.3944 14.9803 16.3944 15.6134 16.0039 16.0039C15.6133 16.3945 14.9802 16.3945 14.5896 16.0039L12.0057 13.42L9.42097 16.0048C9.03045 16.3953 8.39728 16.3953 8.00676 16.0048C7.61624 15.6142 7.61624 14.9811 8.00676 14.5905L10.5915 12.0058L8.00386 9.41816Z" fill="currentColor"/>
-            <path fill-rule="evenodd" clip-rule="evenodd" d="M23 12C23 18.0751 18.0751 23 12 23C5.92487 23 1 18.0751 1 12C1 5.92487 5.92487 1 12 1C18.0751 1 23 5.92487 23 12ZM3.00683 12C3.00683 16.9668 7.03321 20.9932 12 20.9932C16.9668 20.9932 20.9932 16.9668 20.9932 12C20.9932 7.03321 16.9668 3.00683 12 3.00683C7.03321 3.00683 3.00683 7.03321 3.00683 12Z" fill="currentColor"/>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M6.75 6.75L17.25 17.25M17.25 6.75L6.75 17.25" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
         </button>
+
         <div class="backdrop">
           <section class="panel"></section>
+        </div>
+
+        <div class="trailer-overlay" role="dialog" aria-modal="true" aria-label="Reproductor de tráiler" hidden>
+          <div class="trailer-stage">
+            <button class="trailer-close-btn" type="button" aria-label="Cerrar tráiler">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M6.75 6.75L17.25 17.25M17.25 6.75L6.75 17.25" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <div class="trailer-frame-wrap"></div>
+          </div>
         </div>
       </div>
       <style>${this.getStyles()}</style>
@@ -190,7 +249,6 @@ export class MovieDetailsWindow extends HTMLElement {
 
   getStyles() {
     return /* css */ `
-
       * {
         margin: 0;
         padding: 0;
@@ -201,10 +259,14 @@ export class MovieDetailsWindow extends HTMLElement {
         position: fixed;
         inset: 0;
         z-index: 7;
-        background-color: #000;
-        background-size: cover;
-        background-position: center;
+        background-color: #090a16;
         color: var(--white);
+      }
+
+      .dialog {
+        position: relative;
+        width: 100%;
+        height: 100%;
       }
 
       .backdrop {
@@ -212,148 +274,149 @@ export class MovieDetailsWindow extends HTMLElement {
         inset: 0;
         overflow-y: auto;
         overscroll-behavior: contain;
-        background-color: rgba(0,0,0,0.85);
-        backdrop-filter: blur(5px);
+        background-color: #090a16;
       }
 
       .panel {
-        display: flex;
-        align-items: flex-start;
-        justify-content: center;
-        gap: 4rem;
-        max-width: 1200px;
+        width: 100%;
         min-height: 100%;
-        margin-inline: auto;
-        padding: 14vh 5vw 8vh;
-      }
-
-      .movie-poster-container {
-        flex: 0 0 clamp(200px, 22vw, 340px);
-      }
-
-      .movie-poster {
-        display: block;
-        width: 100%;
-        border-radius: 6px;
-        box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-      }
-
-      .movie-details {
-        display: flex;
-        flex-direction: column;
-        gap: 1.2rem;
-        flex: 1;
-        min-width: 0;
-        font-size: 1.6rem;
-        line-height: 1.45;
-      }
-
-      .movie-details__title {
-        font-size: clamp(2.4rem, 3vw, 5rem);
-        line-height: 1.1;
-      }
-
-      .separator {
-        width: 100%;
-        border-block-start: 1px solid pink;
-      }
-
-      .movie-details__overview {
-        max-width: 70ch;
       }
 
       .close-btn {
         position: absolute;
-        top: 2.4rem;
-        right: 2.4rem;
-        z-index: 1;
+        top: 2rem;
+        right: 2.8rem;
+        z-index: 4;
         display: grid;
         place-items: center;
-        padding: 0.4rem;
-        border: none;
+        width: 4.2rem;
+        height: 4.2rem;
+        border: 1px solid rgba(232, 221, 255, 0.22);
         border-radius: 50%;
         color: var(--white);
-        background: rgba(0,0,0,0.45);
+        background: rgba(9, 10, 22, 0.72);
+        backdrop-filter: blur(8px);
         cursor: pointer;
-        transition: transform 150ms ease-out;
+        transition: transform 150ms ease-out, border-color 150ms ease, background-color 150ms ease;
       }
 
       .close-btn:focus-visible,
-      .retry-btn:focus-visible {
+      .retry-btn:focus-visible,
+      .trailer-close-btn:focus-visible {
         outline: 2px solid var(--secondary-light-color);
         outline-offset: 3px;
       }
 
-      /* Estados de carga / error */
+      /* Estado de error */
       .state {
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 1.6rem;
-        min-height: 50vh;
+        gap: 1.8rem;
+        min-height: 70vh;
+        padding: 4rem 2rem;
         font-size: 1.6rem;
         text-align: center;
       }
 
-      .spinner {
-        width: 4rem;
-        height: 4rem;
-        border: 4px solid rgba(255,255,255,0.2);
-        border-top-color: var(--secondary-light-color);
-        border-radius: 50%;
-        animation: spin 800ms linear infinite;
-      }
-
-      @keyframes spin {
-        to { transform: rotate(360deg); }
-      }
-
       .retry-btn {
-        padding: 0.8rem 2rem;
+        padding: 0.9rem 2.2rem;
         border: none;
-        border-radius: 5px;
+        border-radius: 999px;
         font: inherit;
+        font-weight: 600;
         color: var(--primary-dark-color);
         background-color: var(--secondary-light-color);
         cursor: pointer;
       }
 
+      /* Overlay de tráiler */
+      .trailer-overlay[hidden] {
+        display: none;
+      }
+
+      .trailer-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 6;
+        display: grid;
+        place-items: center;
+        padding: 2.4rem;
+        background: rgba(5, 6, 14, 0.88);
+        backdrop-filter: blur(8px);
+      }
+
+      .trailer-stage {
+        position: relative;
+        width: min(96rem, 100%);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 1.2rem;
+      }
+
+      .trailer-close-btn {
+        display: grid;
+        place-items: center;
+        width: 4rem;
+        height: 4rem;
+        border: 1px solid rgba(232, 221, 255, 0.26);
+        border-radius: 50%;
+        color: var(--white);
+        background: rgba(23, 25, 52, 0.9);
+        cursor: pointer;
+      }
+
+      .trailer-frame-wrap {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        border-radius: 1rem;
+        overflow: hidden;
+        border: 1px solid rgba(184, 183, 248, 0.2);
+        background: #000;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
+      }
+
+      .trailer-frame-wrap iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+
       @media (hover: hover) {
-        .close-btn:hover {
-          transform: scale(1.15);
+        .close-btn:hover,
+        .trailer-close-btn:hover {
+          border-color: var(--secondary-light-color);
+          background: rgba(23, 25, 52, 0.92);
+          transform: scale(1.06);
         }
-        .close-btn:active {
-          transform: scale(1.05);
+        .retry-btn:hover {
+          background-color: var(--tertiary-light-color);
         }
       }
 
       @media (max-width: 768px) {
-        .panel {
-          flex-direction: column;
-          align-items: center;
-          gap: 2.4rem;
-          padding: 8rem 2rem 4rem;
-        }
-        .movie-poster-container {
-          flex-basis: auto;
-          width: min(60vw, 260px);
-        }
-        .movie-details {
-          width: 100%;
-          font-size: 1.5rem;
-        }
         .close-btn {
-          top: 1.6rem;
-          right: 1.6rem;
+          top: 1.2rem;
+          right: 1.2rem;
+          width: 3.8rem;
+          height: 3.8rem;
+        }
+
+        .trailer-overlay {
+          padding: 1.2rem;
         }
       }
 
       @media (prefers-reduced-motion: reduce) {
-        .spinner {
-          animation-duration: 2s;
+        .close-btn {
+          transition: none;
         }
       }
+
+      ${mediaViewStyles}
     `;
   }
 
