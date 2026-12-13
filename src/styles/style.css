@@ -48,21 +48,6 @@ main {
   padding-top: 12rem;
 }
 
-footer {
-  display: flex;
-  align-items: end;
-  justify-content: center;
-  height: 10vh;
-  padding: 20px 50px;
-  font-size: clamp(1.2rem, 1vw, 1.6rem);
-  background-color: var(--primary-dark-color);
-}
-
-.footer-credit {
-  font-size: 1.17em;
-  font-weight: 700;
-}
-
 header-navbar {
   padding-inline: 50px;
 }
@@ -74,6 +59,10 @@ header-navbar {
 
   .page-main--no-hero {
     padding-top: 10.4rem;
+  }
+
+  site-footer:not(:defined) {
+    min-height: 620px;
   }
 }
 
@@ -114,4 +103,11 @@ trending-section[layout="grid"]:not(:defined),
 series-section[layout="grid"]:not(:defined),
 people-section[layout="grid"]:not(:defined) {
   min-height: 75vh;
+}
+
+site-footer:not(:defined) {
+  display: block;
+  min-height: 360px;
+  border-top: 1px solid rgba(184, 183, 248, 0.15);
+  background-color: var(--primary-dark-color);
 }
