@@ -25,3 +25,5 @@ dist-ssr
 
 # ignoring web component snippet
 web-component-base-snippet.js
+# Variables locales del entorno Docker (DEV_HOST, TRAEFIK_ENTRYPOINT)
+.env

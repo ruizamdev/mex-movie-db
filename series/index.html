@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Series · Mex Movie Db</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap"
+    rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Righteous&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/src/styles/style.css">
+</head>
+<body>
+
+  <the-hero source="tv">
+    <header slot="header">
+      <header-navbar></header-navbar>
+    </header>
+  </the-hero>
+
+  <main>
+    <series-section layout="grid" heading="Series en tendencia hoy"></series-section>
+  </main>
+
+  <footer>
+    <site-footer></site-footer>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+  <script src="/src/main.mjs" type="module"></script>
+
+</body>
+</html>

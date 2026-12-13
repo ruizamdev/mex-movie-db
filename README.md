@@ -64,6 +64,23 @@ npm run dev
 
 5. Abre tu navegador en [http://localhost:5173](http://localhost:5173)
 
+### 🐳 Desarrollo con Docker (Traefik global)
+
+El proyecto sigue el patrón de `infra-docker`: un contenedor con el dev server de Vite detrás del Traefik global, sin puertos publicados.
+
+Requisitos (una vez por máquina): red externa `proxy` y Traefik global levantado.
+
+```bash
+pnpm install                              # en el host; el contenedor usa estos node_modules
+docker compose -f compose.dev.yml up -d
+```
+
+Abre [http://mex-movie-db.localhost](http://mex-movie-db.localhost). El hot reload funciona a través de Traefik (HMR por el puerto 80).
+
+- `DEV_HOST` (opcional, en `.env`) cambia el hostname, p. ej. `mex-movie-db.lan` para compartirlo en la LAN.
+- En dev el sitio se sirve en `/`; el build (`pnpm build`) conserva la base `/mex-movie-db/` para GitHub Pages.
+- Tras cambiar labels o variables de entorno: `docker compose -f compose.dev.yml up -d --force-recreate web`.
+
 ---
 
 ## 🛠️ Estructura de carpetas

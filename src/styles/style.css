@@ -1,3 +1,7 @@
+/* Estilos globales del documento.
+   Los componentes usan Shadow DOM: estas reglas no los alcanzan,
+   salvo las variables de :root y las propiedades heredables (color, fuente). */
+
 :root {
   /* colores */
   --primary-dark-color: #171934;
@@ -6,26 +10,27 @@
   --tertiary-light-color: #cb8dec;
   --primary-light-color: #e8ddff;
   --white: #e2e2e2;
-  
+
   /* fuentes */
   --font: "Inter", sans-serif;
   --font-logo: "Righteous", sans-serif;
-
-  
 }
 
 * {
   margin: 0;
   padding: 0;
+  box-sizing: border-box;
 }
 
 html {
   font-size: 62.5%;
-  box-sizing: border-box;
 }
 
 body {
+  color: var(--white);
+  font-family: var(--font);
   font-size: 1.6rem;
+  background-color: #000;
 }
 
 a {
@@ -33,19 +38,76 @@ a {
   color: inherit;
 }
 
-footer {
-  font-size: clamp(1.2rem, 1vw, 1.6rem);
+main {
+  background-image: linear-gradient(to bottom, #000000, #12060d, #1a0c19, #1c1225, #171934);
+}
+
+/* Páginas sin hero: librar el header fijo y empujar el footer al fondo */
+.page-main--no-hero {
+  min-height: 90vh;
+  padding-top: 12rem;
 }
 
 header-navbar {
-  --font: "Inter", sans-serif;
-  --font-logo: "Righteous", sans-serif;
   padding-inline: 50px;
-  box-sizing: border-box;
 }
 
-@media (max-width: 768px){
+@media (max-width: 768px) {
   header-navbar {
     padding-inline: 30px;
   }
+
+  .page-main--no-hero {
+    padding-top: 10.4rem;
+  }
+
+  site-footer:not(:defined) {
+    min-height: 620px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* La ventana de detalles bloquea el scroll sin mover la página */
+html.modal-open {
+  overflow: hidden;
+}
+
+/* Reservar espacio mientras cargan los módulos JS (evita que el footer salte arriba) */
+header-navbar:not(:defined) {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 120px;
+}
+
+the-hero:not(:defined) {
+  display: block;
+  min-height: 92vh;
+}
+
+trending-section:not(:defined),
+series-section:not(:defined),
+people-section:not(:defined) {
+  display: block;
+  min-height: 420px;
+}
+
+trending-section[layout="grid"]:not(:defined),
+series-section[layout="grid"]:not(:defined),
+people-section[layout="grid"]:not(:defined) {
+  min-height: 75vh;
+}
+
+site-footer:not(:defined) {
+  display: block;
+  min-height: 360px;
+  border-top: 1px solid rgba(184, 183, 248, 0.15);
+  background-color: var(--primary-dark-color);
 }
