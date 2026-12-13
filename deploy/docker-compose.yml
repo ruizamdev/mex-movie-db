@@ -1,0 +1,35 @@
+# Compose de producción (sitio estático: no tiene staging).
+# Lo copia CI a $APP_DIR y lo ejecuta deploy.sh. No editar en el servidor.
+name: ${APP_NAME:?Falta APP_NAME en .env}
+
+services:
+  web:
+    image: ghcr.io/ruizamdev/mex-movie-db-web:${IMAGE_TAG:?Falta IMAGE_TAG}
+    container_name: ${APP_PREFIX:?Falta APP_PREFIX en .env}-web
+    restart: unless-stopped
+    networks: [proxy]
+    mem_limit: 64m
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.${APP_PREFIX}.rule=Host(`${HOST:?Falta HOST en .env}`)"
+      - "traefik.http.routers.${APP_PREFIX}.entrypoints=websecure"
+      - "traefik.http.routers.${APP_PREFIX}.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.${APP_PREFIX}.service=${APP_PREFIX}"
+      - "traefik.http.services.${APP_PREFIX}.loadbalancer.server.port=8080"
+
+networks:
+  proxy:
+    external: true

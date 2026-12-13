@@ -6,9 +6,10 @@ import { defineConfig } from 'vite';
 const devHost = process.env.DEV_HOST;
 const hmrClientPort = Number(process.env.HMR_CLIENT_PORT) || undefined;
 
-export default defineConfig(({ command, isPreview }) => ({
-  // GitHub Pages sirve el sitio bajo /mex-movie-db/; en dev se sirve en la raíz.
-  base: command === 'build' || isPreview ? '/mex-movie-db/' : '/',
+export default defineConfig(() => ({
+  // El sitio se sirve en la raíz (mexmdb.ruizam.dev). El espejo de GitHub Pages
+  // vive bajo /mex-movie-db/ y se compila con `vite build --base=/mex-movie-db/` (script predeploy).
+  base: '/',
   build: {
     rollupOptions: {
       input: {

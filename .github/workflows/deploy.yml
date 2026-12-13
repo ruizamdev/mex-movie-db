@@ -1,0 +1,141 @@
+name: CI / Deploy
+
+# Sitio estático: sin staging.
+# PR a master   → checks + build de imagen (sin publicar)
+# push a master → checks → imagen → PRODUCCIÓN (environment "production")
+# manual        → workflow_dispatch sobre master para relanzar el despliegue
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/ruizamdev/mex-movie-db-web
+
+jobs:
+  checks:
+    name: Checks (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+  image:
+    name: Imagen
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: meta
+        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: ${{ github.event_name != 'pull_request' }}
+          build-args: GIT_SHA=${{ steps.meta.outputs.tag }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/ruizamdev/mex-movie-db
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Despliegue (production)
+    needs: image
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_URL }}
+    env:
+      IMAGE_TAG: ${{ needs.image.outputs.tag }}
+      APP_DIR: ${{ vars.APP_DIR }}
+      PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Preparar SSH (llave exclusiva + known_hosts fijado)
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          test -n "$APP_DIR" && test -n "$PUBLIC_URL" && test -n "$VPS_HOST" && test -n "$VPS_USER"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+
+      - name: Copiar compose y deploy.sh
+        run: |
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            deploy/docker-compose.yml deploy/deploy.sh "${VPS_USER}@${VPS_HOST}:${APP_DIR}/"
+
+      - name: Ejecutar deploy.sh
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "set -e; export DOCKER_CONFIG=\$(mktemp -d); trap 'rm -rf \"\$DOCKER_CONFIG\"' EXIT
+             docker login ghcr.io -u '${GHCR_USER}' --password-stdin >/dev/null
+             cd '${APP_DIR}' && chmod +x deploy.sh
+             IMAGE_TAG='${IMAGE_TAG}' DEPLOYED_BY='github-actions/${GITHUB_RUN_ID}' ./deploy.sh"
+
+      - name: Verificación pública
+        run: |
+          for i in $(seq 1 12); do
+            if body=$(curl -fsS --max-time 10 "${PUBLIC_URL}/health"); then
+              echo "$body"
+              echo "$body" | grep -q "\"version\":\"${IMAGE_TAG}\"" && exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::${PUBLIC_URL}/health no respondió con la versión ${IMAGE_TAG}"
+          exit 1
+
+      - name: Borrar llave
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
