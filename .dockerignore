@@ -1,0 +1,13 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.git
+.github
+deploy
+assets
+example
+*.md
+compose.dev.yml
+package-lock.json
