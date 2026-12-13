@@ -5,6 +5,7 @@
 
 import { api, escapeHtml } from '../../constants.mjs';
 import { openDetails } from '../../router.mjs';
+import { formatYear, renderImage } from '../movie-details-window/ui.mjs';
 
 const SKELETON_COUNT = 6;
 
@@ -64,6 +65,16 @@ export class MediaCarousel extends HTMLElement {
       const li = document.createElement('li');
       li.className = 'card skeleton';
       li.setAttribute('aria-hidden', 'true');
+      li.innerHTML = /* html */ `
+        <div class="skeleton-card">
+          <div class="skeleton-card__media"></div>
+          <div class="skeleton-card__body">
+            <span class="skeleton-card__line skeleton-card__line--title"></span>
+            <span class="skeleton-card__line skeleton-card__line--meta"></span>
+            <span class="skeleton-card__line skeleton-card__line--extra"></span>
+          </div>
+        </div>
+      `;
       return li;
     });
     this.list.replaceChildren(...skeletons);
@@ -83,40 +94,52 @@ export class MediaCarousel extends HTMLElement {
   }
 
   createCard(item, rank, genreMap) {
-    const title = escapeHtml(item.title ?? item.name ?? 'Sin título');
-    const date = item.release_date ?? item.first_air_date;
-    const year = date?.slice(0, 4) || '—';
-    const genreNames = escapeHtml(
-      (item.genre_ids || []).map(id => genreMap.get(id) || 'Desconocido').join(', ')
-    );
+    const rawTitle = item.title ?? item.name ?? 'Sin título';
+    const title = escapeHtml(rawTitle);
+    const year = formatYear(item.release_date ?? item.first_air_date);
 
-    const mediaHtml = item.poster_path
-      ? `<img class="card-img" src="https://image.tmdb.org/t/p/w500${escapeHtml(item.poster_path)}" alt="${title}" loading="lazy" decoding="async" />`
-      : /* html */ `
-        <div class="card-img card-img--empty" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none">
-            <rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.5"/>
-            <path d="M3.5 15.5l4.2-4.2a1 1 0 0 1 1.4 0l3.4 3.4m-1.5-1.5 2.4-2.4a1 1 0 0 1 1.4 0l5.7 5.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="9" cy="9" r="1.25" fill="currentColor"/>
-          </svg>
-        </div>
-      `;
+    // Mostrar calificación solo si existen votos reales
+    const hasVotes = Number.isFinite(item.vote_average)
+      && item.vote_average > 0
+      && (item.vote_count === undefined || item.vote_count > 0);
+    const ratingHtml = hasVotes
+      ? `<span class="media-card__rating"><span aria-hidden="true">★</span><span class="sr-only">Calificación</span> ${item.vote_average.toFixed(1)}</span>`
+      : 'Sin votos';
+    const metaHtml = year ? `${escapeHtml(year)} · ${ratingHtml}` : ratingHtml;
+
+    const genres = (item.genre_ids || [])
+      .map((id) => genreMap.get(id))
+      .filter(Boolean)
+      .slice(0, 3);
+    const genresText = genres.length ? escapeHtml(genres.join(', ')) : '';
 
     const card = document.createElement('li');
     card.className = 'card';
     card.innerHTML = /* html */ `
-      ${mediaHtml}
-      <div class="card-details">
-        <span class="top-number"><strong>#${rank}</strong></span>
-        <span><strong>Título</strong>: ${title}</span>
-        <span><strong>Año</strong>: ${year}</span>
-        <span><strong>Calificación</strong>: ${(item.vote_average ?? 0).toFixed(1)}</span>
-        <span><strong>Género</strong>: ${genreNames}</span>
-        <button class="details-button" type="button" aria-label="Ver detalles de ${title}">Ver detalles</button>
-      </div>
+      <button
+        class="media-card"
+        type="button"
+        aria-label="Ver detalles de ${title}, número ${Number(rank)}"
+      >
+        <div class="media-card__media">
+          ${renderImage(item.poster_path, {
+            size: 'w342',
+            alt: rawTitle,
+            className: 'media-card__img',
+            icon: 'media',
+            lazy: true,
+          })}
+          <span class="media-card__rank" aria-hidden="true">#${Number(rank)}</span>
+        </div>
+        <div class="media-card__body">
+          <span class="media-card__title">${title}</span>
+          <span class="media-card__meta">${metaHtml}</span>
+          ${genresText ? `<span class="media-card__extra">${genresText}</span>` : ''}
+        </div>
+      </button>
     `;
 
-    card.querySelector('.details-button')
+    card.querySelector('.media-card')
       .addEventListener('click', () => openDetails(item.id, this.config.mediaType));
 
     return card;
@@ -187,7 +210,7 @@ export class MediaCarousel extends HTMLElement {
       color: var(--white);
       font-size: 2rem;
       cursor: pointer;
-      z-index: 1;
+      z-index: 2;
     }
 
     .scroll-btn.prev { left: 0.5rem; }
@@ -195,8 +218,10 @@ export class MediaCarousel extends HTMLElement {
 
     .card-list {
       display: flex;
-      margin: 10px 0 0;
-      padding: 0;
+      align-items: stretch;
+      /* Espacio mínimo para no recortar el anillo de foco en los bordes */
+      margin: 6px 0 0;
+      padding: 4px 3px;
       gap: 1rem;
       overflow-x: auto;
       scroll-snap-type: x mandatory;
@@ -229,69 +254,148 @@ export class MediaCarousel extends HTMLElement {
       .card { flex-basis: calc((100% - 1 * 1rem) / 2); }
     }
 
-    .card-img {
-      display: block;
+    /* Tarjeta unificada de carrusel */
+    .media-card {
+      display: flex;
+      flex-direction: column;
       width: 100%;
-      aspect-ratio: 2 / 3;
-      object-fit: cover;
-      background-color: #111;
+      height: 100%;
+      padding: 0;
+      border: 1px solid rgba(184, 183, 248, 0.16);
+      border-radius: 0.8rem;
+      overflow: hidden;
+      background: rgba(16, 18, 38, 0.88);
+      color: var(--white);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 160ms ease, background-color 160ms ease, transform 160ms ease;
     }
 
-    .card-img--empty {
+    button:focus-visible {
+      outline: 2px solid var(--secondary-light-color);
+      outline-offset: 3px;
+    }
+
+    .media-card:focus-visible {
+      outline: 2px solid var(--secondary-light-color);
+      outline-offset: 2px;
+    }
+
+    .media-card__media {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      overflow: hidden;
+      background: #101226;
+      flex-shrink: 0;
+    }
+
+    .media-card__img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 220ms ease;
+    }
+
+    .media-card__rank {
+      position: absolute;
+      top: 0.8rem;
+      left: 0.8rem;
+      padding: 0.35rem 0.85rem;
+      border: 1px solid rgba(184, 183, 248, 0.35);
+      border-radius: 0.6rem;
+      background: rgba(11, 12, 26, 0.88);
+      color: var(--primary-light-color);
+      font-size: clamp(1.3rem, 1.1vw, 1.6rem);
+      font-weight: 700;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+
+    .img-placeholder {
       display: grid;
       place-items: center;
+      width: 100%;
+      height: 100%;
       color: rgba(184, 183, 248, 0.45);
       background: linear-gradient(160deg, #14162d 0%, #0b0c1a 100%);
     }
 
-    .card-img--empty svg {
+    .img-placeholder svg {
       width: 34%;
       max-width: 5.2rem;
       height: auto;
     }
 
-    .card-details {
-      box-sizing: border-box;
-      position: absolute;
-      inset: 0;
+    .media-card__body {
       display: flex;
       flex-direction: column;
-      /* "safe" evita que el contenido se corte arriba cuando no cabe */
-      justify-content: safe center;
-      gap: 0.8rem;
-      padding: clamp(1rem, 1.4vw, 2rem);
+      gap: 0.45rem;
+      flex: 1;
+      padding: 1.1rem 1.2rem 1.3rem;
+    }
+
+    .media-card__title {
+      font-size: clamp(1.35rem, 1.15vw, 1.6rem);
+      font-weight: 600;
+      line-height: 1.25;
       color: var(--white);
-      background: rgba(0,0,0,0.85);
-      outline: clamp(0.15rem, 0.3vw, 0.3rem) solid var(--secondary-light-color);
-      outline-offset: -5px;
-      font-size: clamp(1.3rem, 1.1vw, 1.7rem);
-      line-height: 1.3;
-      overflow-y: auto;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.3s ease-in-out;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      transition: color 160ms ease;
     }
 
-    /* Visible con mouse/toque o al llegar con el teclado al botón */
-    .card:hover .card-details,
-    .card:has(:focus-visible) .card-details {
-      opacity: 1;
-      pointer-events: auto;
-    }
-
-    .card-details span {
-      word-wrap: break-word;
-    }
-
-    .card-details span strong {
+    .media-card__meta {
+      font-size: clamp(1.15rem, 0.95vw, 1.3rem);
+      font-weight: 500;
       color: var(--secondary-light-color);
+      line-height: 1.25;
+      font-variant-numeric: tabular-nums;
     }
 
-    .card-details .top-number {
-      font-size: 1.2em;
+    .media-card__extra {
+      margin-top: 0.15rem;
+      font-size: clamp(1.15rem, 0.95vw, 1.28rem);
+      line-height: 1.35;
+      color: #b4b3cc;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
     }
 
-    .details-button,
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @media (hover: hover) {
+      .media-card:hover {
+        border-color: var(--secondary-light-color);
+        background: rgba(23, 25, 52, 0.92);
+      }
+
+      .media-card:hover .media-card__title {
+        color: var(--secondary-light-color);
+      }
+
+      .media-card:hover .media-card__img {
+        transform: scale(1.03);
+      }
+    }
+
     .retry-btn {
       align-self: center;
       margin-block-start: 0.6em;
@@ -305,23 +409,62 @@ export class MediaCarousel extends HTMLElement {
       cursor: pointer;
     }
 
-    .details-button:hover,
     .retry-btn:hover {
       background-color: var(--tertiary-light-color);
     }
 
-    button:focus-visible {
-      outline: 2px solid var(--secondary-light-color);
-      outline-offset: 3px;
+    /* Estado: cargando */
+    .skeleton-card {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      border: 1px solid rgba(184, 183, 248, 0.12);
+      border-radius: 0.8rem;
+      overflow: hidden;
+      background: rgba(16, 18, 38, 0.88);
     }
 
-    /* Estado: cargando */
-    .skeleton {
-      aspect-ratio: 2 / 3;
-      border-radius: 4px;
+    .skeleton-card__media,
+    .skeleton-card__line {
       background: linear-gradient(90deg, #16161c 25%, #262633 50%, #16161c 75%);
       background-size: 200% 100%;
       animation: shimmer 1.4s linear infinite;
+    }
+
+    .skeleton-card__media {
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      flex-shrink: 0;
+    }
+
+    .skeleton-card__body {
+      display: flex;
+      flex-direction: column;
+      gap: 0.7rem;
+      flex: 1;
+      padding: 1.1rem 1.2rem 1.3rem;
+    }
+
+    .skeleton-card__line {
+      display: block;
+      border-radius: 0.4rem;
+    }
+
+    .skeleton-card__line--title {
+      height: 1.8rem;
+      width: 82%;
+    }
+
+    .skeleton-card__line--meta {
+      height: 1.4rem;
+      width: 52%;
+    }
+
+    .skeleton-card__line--extra {
+      height: 1.4rem;
+      width: 90%;
+      margin-top: 0.15rem;
     }
 
     @keyframes shimmer {
@@ -350,8 +493,24 @@ export class MediaCarousel extends HTMLElement {
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .skeleton { animation: none; }
-      .card-list { scroll-behavior: auto; }
+      .skeleton-card__media,
+      .skeleton-card__line {
+        animation: none;
+      }
+
+      .card-list {
+        scroll-behavior: auto;
+      }
+
+      .media-card,
+      .media-card__img,
+      .media-card__title {
+        transition: none;
+      }
+
+      .media-card:hover .media-card__img {
+        transform: none;
+      }
     }
 
     @media (width <= 480px) {
