@@ -1,37 +1,43 @@
 # Mex Movie DB
 
 ¡Bienvenido a **Mex Movie DB**!  
-Una aplicación web para explorar películas populares usando la API de [The Movie Database (TMDB)](https://www.themoviedb.org/).
+Un sitio para descubrir las películas, series y personas en tendencia, con datos de la API de [The Movie Database (TMDB)](https://www.themoviedb.org/). Hecho con JavaScript puro y Web Components, sin frameworks.
 
 ---
 
 ## 🚀 Demo
 
-[Demo en vivo aquí 🚀](https://ruizamdev.github.io/the-movie-db-ruizam/)
+[Demo en vivo aquí 🚀](https://ruizamdev.github.io/mex-movie-db/)
 
 ---
 
 ## 📸 Captura de pantalla
 
-![Captura de pantalla de la aplicación](./assets/full-page.png)
+![Página principal de Mex Movie DB](./assets/full-page.png)
 
 ---
 
 ## 📚 Tecnologías utilizadas
 
-- **Vanilla (html, css & js)** (Vite)
-- **React Router DOM** (manejo de rutas)
-- **API de TheMovieDB**
-- **Web Components**
+- **JavaScript, HTML y CSS** sin frameworks
+- **Web Components** con Shadow DOM (`customElements`)
+- **Vite 6** (build multipágina)
+- **Axios** para consumir la **API de TMDB**
+- **GitHub Pages** para el despliegue (`gh-pages`)
+- **Docker Compose + Traefik** para el entorno de desarrollo (opcional)
 
 ---
 
 ## 🔥 Funcionalidades principales
 
-- 🔎 Buscar y explorar películas populares.
-- 🎮 Ver detalles de cada película.
-- ⚡ Navegación fluida entre vistas.
-- 🎨 Interfaz responsive.
+- 🎬 **Hero** con el Top 3 de películas y el Top 3 de series: logos oficiales, tráiler, pausa, flechas, miniaturas con progreso, gesto de deslizar y teclado.
+- 🎞️ **Carruseles** de películas, series y personas en tendencia, con enlace "Ver todo".
+- 📄 **Páginas por sección**: `/peliculas/`, `/series/` y `/personas/`, en cuadrícula con "Cargar más".
+- 🪟 **Ventana de detalles** (película o serie): calificación, clasificación, tráiler, reparto, recomendaciones y dónde verla en México.
+- 👤 **Ficha de persona**: biografía, datos personales, "Conocido por" y filmografía por año con filtros por departamento.
+- 🔗 **Enlaces directos**: cada ficha tiene su URL (`#movie-550`, `#tv-1399`, `#person-525`) y el botón Atrás del navegador funciona ficha por ficha.
+- ♿ **Accesibilidad**: navegación por teclado, foco visible, etiquetas ARIA y respeto a `prefers-reduced-motion`.
+- 📱 **Responsive** en escritorio, tableta y móvil.
 
 ---
 
@@ -40,29 +46,34 @@ Una aplicación web para explorar películas populares usando la API de [The Mov
 1. Clona este repositorio:
 
 ```bash
-git clone https://github.com/ruizamdev/the-movie-db-ruizam.git
-cd the-movie-db-ruizam
+git clone https://github.com/ruizamdev/mex-movie-db.git
+cd mex-movie-db
 ```
 
 2. Instala las dependencias:
 
 ```bash
-npm install
+pnpm install
 ```
 
-3. Crea un archivo `.env` en la raíz del proyecto y agrega tu API Key de TMDB:
-
-```env
-VITE_API_KEY=tu_api_key_aqui
-```
-
-4. Corre la aplicación en modo desarrollo:
+3. Corre la aplicación en modo desarrollo:
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
-5. Abre tu navegador en [http://localhost:5173](http://localhost:5173)
+4. Abre tu navegador en [http://localhost:5173](http://localhost:5173)
+
+> **API key de TMDB:** el proyecto ya incluye una clave pública de solo lectura en `src/constants.mjs`. En un sitio estático la clave siempre llega al navegador, así que no se trata como secreto. Para usar la tuya, cámbiala en ese archivo.
+
+### Scripts
+
+| Comando | Descripción |
+|---|---|
+| `pnpm dev` | Servidor de desarrollo (sitio en `/`) |
+| `pnpm build` | Build de producción en `dist/` con la base `/mex-movie-db/` |
+| `pnpm preview` | Sirve el build localmente |
+| `pnpm run deploy` | Compila y publica `dist/` en la rama `gh-pages` |
 
 ### 🐳 Desarrollo con Docker (Traefik global)
 
@@ -87,33 +98,56 @@ Abre [http://mex-movie-db.localhost](http://mex-movie-db.localhost). El hot relo
 
 ```bash
 root/
-├── assets/             # Assets
-├── dist/               # Dir dist/ para deploy en gh-pages
-├── public/             # Archivos públicos  
-├── src/                # Código fuente
-     ├── components/    # Componentes reutilizables
-     ├── styles/        # Estilos
+├── index.html              # Página principal
+├── peliculas/index.html    # Página de películas
+├── series/index.html       # Página de series
+├── personas/index.html     # Página de personas
+├── public/                 # Archivos estáticos (logo de TMDB, imágenes)
+├── assets/                 # Capturas para el README
+└── src/
+    ├── main.mjs            # Registra los componentes e inicia el router
+    ├── router.mjs          # Abre/cierra la ventana de detalles según el hash
+    ├── constants.mjs       # Cliente de la API de TMDB y helpers
+    ├── styles/style.css    # Estilos globales y paleta (:root)
+    └── components/
+        ├── header-navbar/        # Navbar
+        ├── the-hero/             # Hero (source="home" | "movie" | "tv")
+        ├── media-carousel/       # Base de carruseles y cuadrículas (layout="grid")
+        ├── trending-section/     # Películas en tendencia
+        ├── series-section/       # Series en tendencia
+        ├── people-section/       # Personas en tendencia
+        ├── movie-details-window/ # Ventana de detalles + vistas (media / persona)
+        └── site-footer/          # Footer
 ```
 
 ---
 
 ## 📈 Mejoras futuras (roadmap)
 
-- ✅ Paginación para explorar más películas.
+- ✅ Paginación para explorar más títulos ("Cargar más").
 - ✅ Manejo de errores de red.
-- 🔢 Búsqueda de películas por nombre.
+- ✅ Mejoras de UI/UX.
+- ✅ Despliegue en producción (GitHub Pages).
+- ✅ Sección de personas.
+- 🔢 Búsqueda por nombre.
 - 🔢 Favoritos usando `localStorage`.
-- 🔢 Mejoras de UI/UX.
-- 🔢 Despliegue en producción.
 
 ---
 
 ## 🧠 Aprendizajes
 
-- Consumo de APIs REST.
-- Rutas dinámicas en React.
-- Organización de proyectos frontend.
-- Manejo de estados de carga y errores.
+- Consumo de APIs REST (`append_to_response` para reducir peticiones).
+- Web Components con Shadow DOM y estilos compartidos.
+- Enrutamiento por hash sin frameworks e historial del navegador.
+- Accesibilidad en carruseles y ventanas modales.
+- Builds multipágina con Vite y despliegue en GitHub Pages.
+
+---
+
+## 🙏 Créditos
+
+- Datos e imágenes: [The Movie Database (TMDB)](https://www.themoviedb.org/). Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.
+- Disponibilidad en plataformas de streaming: [JustWatch](https://www.justwatch.com/).
 
 ---
 
