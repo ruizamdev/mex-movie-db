@@ -14,7 +14,9 @@ import {
 } from '../ui.mjs';
 
 const EXCLUDED_GENRE_IDS = new Set([10767, 10763]); // Talk shows y noticias
-const SELF_ROLE_RE = /(?:^|[\s(/-])(?:self|himself|herself)(?:$|[\s),/-])/i;
+const DOCUMENTARY_GENRE_ID = 99;
+// Detecta créditos como sí mismo/a (inglés y español) o material de archivo sin personaje ficticio.
+const SELF_ROLE_RE = /(?:^|[\s(/,;:])(?:self|himself|herself|themselves|[eé]l\s+mismo|ella\s+misma|s[ií]\s+mism[oa]|ellos\s+mismos)(?:$|[\s),/;:]|\s[-–—])|^\(?\s*(?:archive footage|material de archivo)\s*\)?(?:\s*\([^)]*\))?$/i;
 const FILMOGRAPHY_PREVIEW_LIMIT = 15;
 const numberFormatter = new Intl.NumberFormat('es-MX');
 
@@ -97,6 +99,14 @@ function isMediaCredit(item) {
 
 function isTalkOrNews(item) {
   return (item.genre_ids || []).some((gid) => EXCLUDED_GENRE_IDS.has(gid));
+}
+
+function isSelfAppearance(item) {
+  if (isTalkOrNews(item)) return true;
+  const character = (item.character || '').trim();
+  // Documental sin personaje: casi siempre es una aparición como sí mismo/a.
+  if (!character && (item.genre_ids || []).includes(DOCUMENTARY_GENRE_ID)) return true;
+  return Boolean(character && SELF_ROLE_RE.test(character));
 }
 
 function pickHeroBackdrop(credits) {
@@ -189,15 +199,35 @@ function getExternalLinks(externalIds, rawName) {
   return links;
 }
 
+function sortAndGroupEntries(workMap) {
+  const entries = [...workMap.values()].sort((a, b) => {
+    const aUndated = !a.year;
+    const bUndated = !b.year;
+    if (aUndated !== bUndated) return aUndated ? -1 : 1;
+    if (!aUndated && a.date !== b.date) return b.date.localeCompare(a.date);
+    return a.title.localeCompare(b.title, 'es-MX');
+  });
+
+  const groups = [];
+  for (const entry of entries) {
+    const yearLabel = entry.year || 'Próximamente / Sin fecha';
+    const lastGroup = groups.at(-1);
+    if (!lastGroup || lastGroup.yearLabel !== yearLabel) {
+      groups.push({ yearLabel, entries: [entry] });
+    } else {
+      lastGroup.entries.push(entry);
+    }
+  }
+
+  return { count: entries.length, groups };
+}
+
 function buildFilmographyDepartments(credits, knownForDept) {
-  const deptMaps = new Map();
+  const actingRealMap = new Map();
+  const actingSelfMap = new Map();
+  const crewMaps = new Map();
 
-  const addEntry = (dept, item, roleText) => {
-    if (!isMediaCredit(item)) return;
-    const deptKey = dept || 'Crew';
-    if (!deptMaps.has(deptKey)) deptMaps.set(deptKey, new Map());
-    const workMap = deptMaps.get(deptKey);
-
+  const addToWorkMap = (workMap, item, roleText) => {
     const key = `${item.media_type}:${item.id}`;
     const date = item.release_date ?? item.first_air_date ?? '';
     const title = item.title ?? item.name ?? 'Sin título';
@@ -225,45 +255,65 @@ function buildFilmographyDepartments(credits, knownForDept) {
   };
 
   for (const item of credits?.cast || []) {
-    addEntry('Acting', item, item.character);
+    if (!isMediaCredit(item)) continue;
+    const targetMap = isSelfAppearance(item) ? actingSelfMap : actingRealMap;
+    addToWorkMap(targetMap, item, item.character);
   }
+
   for (const item of credits?.crew || []) {
-    addEntry(item.department || 'Crew', item, item.job);
+    if (!isMediaCredit(item)) continue;
+    const deptKey = item.department || 'Crew';
+    if (!crewMaps.has(deptKey)) crewMaps.set(deptKey, new Map());
+    addToWorkMap(crewMaps.get(deptKey), item, item.job);
   }
 
-  const departments = [...deptMaps.entries()].map(([dept, workMap]) => {
-    const entries = [...workMap.values()].sort((a, b) => {
-      const aUndated = !a.year;
-      const bUndated = !b.year;
-      if (aUndated !== bUndated) return aUndated ? -1 : 1;
-      if (!aUndated && a.date !== b.date) return b.date.localeCompare(a.date);
-      return a.title.localeCompare(b.title, 'es-MX');
+  const departments = [];
+
+  if (actingRealMap.size > 0 || actingSelfMap.size > 0) {
+    const real = sortAndGroupEntries(actingRealMap);
+    const self = sortAndGroupEntries(actingSelfMap);
+    const onlySelf = real.count === 0 && self.count > 0;
+
+    departments.push({
+      key: 'Acting',
+      label: translateDepartment('Acting'),
+      count: onlySelf ? self.count : real.count,
+      secondaryCount: !onlySelf && self.count > 0 ? self.count : 0,
+      realCount: real.count,
+      groups: onlySelf ? self.groups : real.groups,
+      selfCount: !onlySelf ? self.count : 0,
+      selfGroups: !onlySelf ? self.groups : [],
     });
+  }
 
-    const groups = [];
-    for (const entry of entries) {
-      const yearLabel = entry.year || 'Próximamente / Sin fecha';
-      const lastGroup = groups.at(-1);
-      if (!lastGroup || lastGroup.yearLabel !== yearLabel) {
-        groups.push({ yearLabel, entries: [entry] });
-      } else {
-        lastGroup.entries.push(entry);
-      }
-    }
-
-    return {
+  for (const [dept, workMap] of crewMaps.entries()) {
+    const { count, groups } = sortAndGroupEntries(workMap);
+    departments.push({
       key: dept,
       label: translateDepartment(dept),
-      count: entries.length,
+      count,
+      secondaryCount: 0,
+      realCount: count,
       groups,
-    };
-  });
+      selfCount: 0,
+      selfGroups: [],
+    });
+  }
+
+  // Si Actuación queda sin papeles reales y no es el departamento principal, pasa al final.
+  const isTrailingSelfActing = (dept) =>
+    dept.key === 'Acting' && dept.realCount === 0 && knownForDept !== 'Acting';
 
   departments.sort((a, b) => {
+    const aTrailing = isTrailingSelfActing(a);
+    const bTrailing = isTrailingSelfActing(b);
+    if (aTrailing !== bTrailing) return aTrailing ? 1 : -1;
+
     if (knownForDept) {
       if (a.key === knownForDept && b.key !== knownForDept) return -1;
       if (b.key === knownForDept && a.key !== knownForDept) return 1;
     }
+
     return b.count - a.count || a.label.localeCompare(b.label, 'es-MX');
   });
 
@@ -356,84 +406,138 @@ function renderKnownForSection(credits, knownForDept) {
   });
 }
 
-function renderFilmographySection(credits, knownForDept) {
-  const departments = buildFilmographyDepartments(credits, knownForDept);
-  if (!departments.length) return '';
+function renderFilmographyGroups(
+  groups,
+  { isActing = false, previewLimit = Infinity, headingTag = 'h4' } = {}
+) {
+  let rowIndex = 0;
 
-  const tabsHtml = departments
-    .map((dept, idx) => /* html */ `
-      <button
-        class="filmo-filter-btn"
-        type="button"
-        data-dept="${escapeHtml(dept.key)}"
-        aria-pressed="${idx === 0 ? 'true' : 'false'}"
-      >
-        <span>${escapeHtml(dept.label)}</span>
-        <span class="filmo-filter-count">${dept.count}</span>
-      </button>
-    `)
-    .join('');
+  const groupsHtml = groups
+    .map((group) => {
+      const groupHidden = rowIndex >= previewLimit;
+      const rowsHtml = group.entries
+        .map((entry, entryIdx) => {
+          const isExtraRow = rowIndex >= previewLimit && !groupHidden;
+          rowIndex += 1;
 
-  const panelsHtml = departments
-    .map((dept, idx) => {
-      let rowIndex = 0;
-      const isActing = dept.key === 'Acting';
+          const rolesText = entry.roles.join(', ');
+          let roleHtml = '';
+          if (rolesText) {
+            const needsPrefix = isActing && !rolesText.startsWith('(');
+            roleHtml = needsPrefix
+              ? `<span class="filmo-role"><span class="filmo-role__prefix">como</span> ${escapeHtml(rolesText)}</span>`
+              : `<span class="filmo-role">${escapeHtml(rolesText)}</span>`;
+          }
 
-      const groupsHtml = dept.groups
-        .map((group) => {
-          const groupHidden = rowIndex >= FILMOGRAPHY_PREVIEW_LIMIT;
-          const rowsHtml = group.entries
-            .map((entry, entryIdx) => {
-              const isExtraRow = rowIndex >= FILMOGRAPHY_PREVIEW_LIMIT && !groupHidden;
-              rowIndex += 1;
-
-              const rolesText = entry.roles.join(', ');
-              const roleHtml = rolesText
-                ? isActing
-                  ? `<span class="filmo-role"><span class="filmo-role__prefix">como</span> ${escapeHtml(rolesText)}</span>`
-                  : `<span class="filmo-role">${escapeHtml(rolesText)}</span>`
-                : '';
-
-              const typeLabel = entry.mediaType === 'tv' ? 'Serie' : 'Película';
-
-              return /* html */ `
-                <li class="filmo-row"${isExtraRow ? ' data-filmo-extra hidden' : ''}>
-                  ${entryIdx === 0
-                    ? `<span class="filmo-year" title="${escapeHtml(group.yearLabel)}">${escapeHtml(entry.year || "—")}</span>`
-                    : '<span class="filmo-year" aria-hidden="true"></span>'}
-                  <div class="filmo-main">
-                    <button
-                      class="filmo-title-btn"
-                      type="button"
-                      data-rec-id="${entry.id}"
-                      data-rec-type="${escapeHtml(entry.mediaType)}"
-                    >
-                      ${escapeHtml(entry.title)}
-                    </button>
-                    ${roleHtml}
-                  </div>
-                  <span class="filmo-type">${typeLabel}</span>
-                </li>
-              `;
-            })
-            .join('');
+          const typeLabel = entry.mediaType === 'tv' ? 'Serie' : 'Película';
 
           return /* html */ `
-            <div class="filmo-year-group"${groupHidden ? ' data-filmo-extra hidden' : ''}>
-              <h4 class="filmo-year-heading">${escapeHtml(group.yearLabel)}</h4>
-              <ul class="filmo-list">
-                ${rowsHtml}
-              </ul>
-            </div>
+            <li class="filmo-row"${isExtraRow ? ' data-filmo-extra hidden' : ''}>
+              ${entryIdx === 0
+                ? `<span class="filmo-year" title="${escapeHtml(group.yearLabel)}">${escapeHtml(entry.year || '—')}</span>`
+                : '<span class="filmo-year" aria-hidden="true"></span>'}
+              <div class="filmo-main">
+                <button
+                  class="filmo-title-btn"
+                  type="button"
+                  data-rec-id="${entry.id}"
+                  data-rec-type="${escapeHtml(entry.mediaType)}"
+                >
+                  ${escapeHtml(entry.title)}
+                </button>
+                ${roleHtml}
+              </div>
+              <span class="filmo-type">${typeLabel}</span>
+            </li>
           `;
         })
         .join('');
 
       return /* html */ `
-        <div class="filmo-panel" data-dept-panel="${escapeHtml(dept.key)}"${idx === 0 ? '' : ' hidden'}>
-          <div class="filmo-groups">
-            ${groupsHtml}
+        <div class="filmo-year-group"${groupHidden ? ' data-filmo-extra hidden' : ''}>
+          <${headingTag} class="filmo-year-heading">${escapeHtml(group.yearLabel)}</${headingTag}>
+          <ul class="filmo-list">
+            ${rowsHtml}
+          </ul>
+        </div>
+      `;
+    })
+    .join('');
+
+  return /* html */ `
+    <div class="filmo-groups">
+      ${groupsHtml}
+    </div>
+  `;
+}
+
+function renderFilmographySection(credits, knownForDept) {
+  const departments = buildFilmographyDepartments(credits, knownForDept);
+  if (!departments.length) return '';
+
+  const tabsHtml = departments
+    .map((dept, idx) => {
+      const hasSecondary = dept.secondaryCount > 0;
+      const tabAriaLabel = hasSecondary
+        ? `${dept.label}: ${dept.count} papeles y ${dept.secondaryCount} apariciones como sí mismo/a`
+        : `${dept.label}: ${dept.count}`;
+
+      return /* html */ `
+        <button
+          class="filmo-filter-btn"
+          type="button"
+          data-dept="${escapeHtml(dept.key)}"
+          aria-pressed="${idx === 0 ? 'true' : 'false'}"
+          aria-label="${escapeHtml(tabAriaLabel)}"
+          ${hasSecondary ? `title="${escapeHtml(`${dept.count} papeles y ${dept.secondaryCount} apariciones como sí mismo/a`)}"` : ''}
+        >
+          <span>${escapeHtml(dept.label)}</span>
+          <span class="filmo-filter-count">${dept.count}</span>
+          ${hasSecondary ? `<span class="filmo-filter-subcount">+${dept.secondaryCount}</span>` : ''}
+        </button>
+      `;
+    })
+    .join('');
+
+  const panelsHtml = departments
+    .map((dept, idx) => {
+      const isActing = dept.key === 'Acting';
+      const mainGroupsHtml = renderFilmographyGroups(dept.groups, {
+        isActing,
+        previewLimit: FILMOGRAPHY_PREVIEW_LIMIT,
+        headingTag: 'h4',
+      });
+
+      const selfBlockHtml = dept.selfCount > 0
+        ? /* html */ `
+          <div class="filmo-self-block">
+            <h4 class="filmo-self-heading">
+              <button
+                class="filmo-self-toggle"
+                type="button"
+                aria-expanded="false"
+                aria-controls="filmo-self-panel"
+              >
+                <span class="filmo-self-toggle__label">Apariciones como sí mismo/a (${dept.selfCount})</span>
+                <svg class="filmo-self-toggle__chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M6 9.5 12 15.5 18 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </h4>
+            <div id="filmo-self-panel" class="filmo-self-content" hidden>
+              ${renderFilmographyGroups(dept.selfGroups, {
+                isActing: true,
+                previewLimit: Infinity,
+                headingTag: 'h5',
+              })}
+            </div>
           </div>
+        `
+        : '';
+
+      return /* html */ `
+        <div class="filmo-panel" data-dept-panel="${escapeHtml(dept.key)}"${idx === 0 ? '' : ' hidden'}>
+          ${mainGroupsHtml}
           ${dept.count > FILMOGRAPHY_PREVIEW_LIMIT ? /* html */ `
             <button
               class="filmo-more-btn"
@@ -443,6 +547,7 @@ function renderFilmographySection(credits, knownForDept) {
               Ver toda la filmografía (${dept.count})
             </button>
           ` : ''}
+          ${selfBlockHtml}
         </div>
       `;
     })
@@ -504,11 +609,13 @@ export function renderPersonView(data, bioFallback = null) {
   ].filter(Boolean);
 
   const externalLinksHtml = renderExternalLinksBlock(getExternalLinks(data.external_ids, rawName));
-  const hasSidebar = facts.length > 0 || Boolean(externalLinksHtml);
-  const hasMain = Boolean(bioHtml);
-
   const knownForHtml = renderKnownForSection(data.combined_credits, data.known_for_department);
   const filmographyHtml = renderFilmographySection(data.combined_credits, data.known_for_department);
+
+  const hasSidebar = facts.length > 0 || Boolean(externalLinksHtml);
+  const hasMain = Boolean(bioHtml || knownForHtml);
+  const isSplit = hasMain && hasSidebar;
+  const hasTwoLeftRows = Boolean(bioHtml && knownForHtml && isSplit);
 
   return {
     titleText: rawName,
@@ -555,9 +662,9 @@ export function renderPersonView(data, bioFallback = null) {
 
         <div class="details-container">
           ${(hasMain || hasSidebar) ? /* html */ `
-            <div class="dossier-grid${hasMain && hasSidebar ? '' : ' dossier-grid--single'}">
-              ${hasMain ? /* html */ `
-                <div class="dossier-main">
+            <div class="dossier-grid person-dossier-grid${isSplit ? ' person-dossier-grid--split' : ' dossier-grid--single'}${hasTwoLeftRows ? ' person-dossier-grid--two-rows' : ''}">
+              ${bioHtml ? /* html */ `
+                <div class="person-bio-slot">
                   ${bioHtml}
                 </div>
               ` : ''}
@@ -568,10 +675,15 @@ export function renderPersonView(data, bioFallback = null) {
                   ${externalLinksHtml}
                 </aside>
               ` : ''}
+
+              ${knownForHtml ? /* html */ `
+                <div class="person-known-slot">
+                  ${knownForHtml}
+                </div>
+              ` : ''}
             </div>
           ` : ''}
 
-          ${knownForHtml}
           ${filmographyHtml}
         </div>
       </article>
@@ -629,6 +741,17 @@ export function bindPersonView(root) {
       });
     });
   });
+
+  const selfToggle = root.querySelector('.filmo-self-toggle');
+  const selfPanel = root.querySelector('#filmo-self-panel');
+  if (selfToggle && selfPanel) {
+    selfToggle.addEventListener('click', () => {
+      const expanded = selfToggle.getAttribute('aria-expanded') === 'true';
+      const next = !expanded;
+      selfToggle.setAttribute('aria-expanded', String(next));
+      selfPanel.hidden = !next;
+    });
+  }
 }
 
 /**
@@ -664,8 +787,8 @@ export function renderPersonSkeleton() {
       </div>
 
       <div class="details-container">
-        <div class="dossier-grid">
-          <div class="dossier-main">
+        <div class="dossier-grid person-dossier-grid person-dossier-grid--split person-dossier-grid--two-rows">
+          <div class="person-bio-slot">
             <div class="sk-box sk-heading"></div>
             <div class="sk-box sk-line"></div>
             <div class="sk-box sk-line"></div>
@@ -678,8 +801,10 @@ export function renderPersonSkeleton() {
             <div class="sk-box sk-line sk-line--sm"></div>
             <div class="sk-box sk-line sk-line--md"></div>
           </div>
+          <div class="person-known-slot">
+            <div class="sk-cast-row">${knownForSkeletons}</div>
+          </div>
         </div>
-        <div class="sk-cast-row">${knownForSkeletons}</div>
       </div>
     </div>
   `;
@@ -693,6 +818,43 @@ export const personViewStyles = /* css */ `
   .person-meta-item {
     color: #d6d4ec;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Rejilla de persona: llena la columna principal con Biografía + Conocido por junto al panel lateral */
+  .person-dossier-grid {
+    row-gap: 3.2rem;
+  }
+
+  .person-bio-slot,
+  .person-known-slot {
+    min-width: 0;
+  }
+
+  @media (min-width: 769px) {
+    .person-dossier-grid--split .person-bio-slot {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .person-dossier-grid--split .person-known-slot {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .person-dossier-grid--two-rows .person-known-slot {
+      grid-row: 2;
+    }
+
+    .person-dossier-grid--split .dossier-aside {
+      grid-column: 2;
+      grid-row: 1;
+      position: sticky;
+      top: 2.4rem;
+    }
+
+    .person-dossier-grid--two-rows .dossier-aside {
+      grid-row: 1 / 3;
+    }
   }
 
   /* Biografía */
@@ -816,6 +978,12 @@ export const personViewStyles = /* css */ `
     font-variant-numeric: tabular-nums;
   }
 
+  .filmo-filter-subcount {
+    font-size: 1.15rem;
+    opacity: 0.58;
+    font-variant-numeric: tabular-nums;
+  }
+
   .filmo-filter-btn[aria-pressed="true"] {
     border-color: var(--secondary-light-color);
     background: var(--secondary-light-color);
@@ -825,7 +993,8 @@ export const personViewStyles = /* css */ `
 
   .filmo-filter-btn:focus-visible,
   .filmo-title-btn:focus-visible,
-  .filmo-more-btn:focus-visible {
+  .filmo-more-btn:focus-visible,
+  .filmo-self-toggle:focus-visible {
     outline: 2px solid var(--secondary-light-color);
     outline-offset: 2px;
   }
@@ -938,11 +1107,76 @@ export const personViewStyles = /* css */ `
     transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
   }
 
+  /* Bloque colapsable de apariciones como sí mismo/a */
+  .filmo-self-block {
+    margin-top: 2.2rem;
+  }
+
+  .filmo-self-heading {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  .filmo-self-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.2rem;
+    width: 100%;
+    padding: 1.15rem 1.6rem;
+    border: 1px solid rgba(184, 183, 248, 0.16);
+    border-radius: 1rem;
+    background: rgba(23, 25, 52, 0.28);
+    color: #d0cee6;
+    font: inherit;
+    font-size: 1.45rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .filmo-self-toggle__label {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .filmo-self-toggle__chevron {
+    width: 1.8rem;
+    height: 1.8rem;
+    flex-shrink: 0;
+    color: var(--primary-light-color);
+    transition: transform 180ms ease;
+  }
+
+  .filmo-self-toggle[aria-expanded="true"] {
+    border-color: rgba(184, 183, 248, 0.28);
+    background: rgba(23, 25, 52, 0.48);
+    color: var(--white);
+  }
+
+  .filmo-self-toggle[aria-expanded="true"] .filmo-self-toggle__chevron {
+    transform: rotate(180deg);
+  }
+
+  .filmo-self-content[hidden] {
+    display: none;
+  }
+
+  .filmo-self-content {
+    margin-top: 1rem;
+  }
+
   @media (hover: hover) {
     .bio-toggle-btn:hover,
     .filmo-more-btn:hover {
       border-color: var(--secondary-light-color);
       background: rgba(184, 183, 248, 0.16);
+      color: var(--white);
+    }
+
+    .filmo-self-toggle:hover {
+      border-color: rgba(184, 183, 248, 0.34);
+      background: rgba(23, 25, 52, 0.45);
       color: var(--white);
     }
 
@@ -965,6 +1199,10 @@ export const personViewStyles = /* css */ `
   }
 
   @media (max-width: 768px) {
+    .person-dossier-grid {
+      row-gap: 2.8rem;
+    }
+
     .filmo-row {
       grid-template-columns: 4.4rem minmax(0, 1fr);
       gap: 0.4rem 1rem;
@@ -983,7 +1221,9 @@ export const personViewStyles = /* css */ `
     .external-link,
     .filmo-filter-btn,
     .filmo-title-btn,
-    .filmo-more-btn {
+    .filmo-more-btn,
+    .filmo-self-toggle,
+    .filmo-self-toggle__chevron {
       transition: none;
     }
   }
