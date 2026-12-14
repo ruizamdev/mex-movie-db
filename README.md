@@ -7,13 +7,15 @@ Un sitio para descubrir las películas, series y personas en tendencia, con dato
 
 ## 🚀 Demo
 
-[Demo en vivo aquí 🚀](https://ruizamdev.github.io/mex-movie-db/)
+[Demo en vivo: mexmdb.ruizam.dev 🚀](https://mexmdb.ruizam.dev)
+
+Espejo en GitHub Pages: [ruizamdev.github.io/mex-movie-db](https://ruizamdev.github.io/mex-movie-db/)
 
 ---
 
 ## 📸 Captura de pantalla
 
-![Página principal de Mex Movie DB](./assets/full-page.png)
+![Página principal de Mex Movie DB](./assets/home.webp)
 
 ---
 
@@ -23,7 +25,8 @@ Un sitio para descubrir las películas, series y personas en tendencia, con dato
 - **Web Components** con Shadow DOM (`customElements`)
 - **Vite 6** (build multipágina)
 - **Axios** para consumir la **API de TMDB**
-- **GitHub Pages** para el despliegue (`gh-pages`)
+- **Docker + nginx** en un VPS detrás de Traefik para producción, con CI/CD en GitHub Actions
+- **GitHub Pages** como espejo (`gh-pages`)
 - **Docker Compose + Traefik** para el entorno de desarrollo (opcional)
 
 ---
@@ -71,9 +74,9 @@ pnpm dev
 | Comando | Descripción |
 |---|---|
 | `pnpm dev` | Servidor de desarrollo (sitio en `/`) |
-| `pnpm build` | Build de producción en `dist/` con la base `/mex-movie-db/` |
+| `pnpm build` | Build de producción en `dist/` (sitio en `/`) |
 | `pnpm preview` | Sirve el build localmente |
-| `pnpm run deploy` | Compila y publica `dist/` en la rama `gh-pages` |
+| `pnpm run deploy` | Compila con la base `/mex-movie-db/` y publica el espejo en la rama `gh-pages` |
 
 ### 🐳 Desarrollo con Docker (Traefik global)
 
@@ -89,7 +92,7 @@ docker compose -f compose.dev.yml up -d
 Abre [http://mex-movie-db.localhost](http://mex-movie-db.localhost). El hot reload funciona a través de Traefik (HMR por el puerto 80).
 
 - `DEV_HOST` (opcional, en `.env`) cambia el hostname, p. ej. `mex-movie-db.lan` para compartirlo en la LAN.
-- En dev el sitio se sirve en `/`; el build (`pnpm build`) conserva la base `/mex-movie-db/` para GitHub Pages.
+- El sitio se sirve en `/` en dev y en producción; solo el espejo de GitHub Pages usa la base `/mex-movie-db/`.
 - Tras cambiar labels o variables de entorno: `docker compose -f compose.dev.yml up -d --force-recreate web`.
 
 ---
@@ -127,7 +130,7 @@ root/
 - ✅ Paginación para explorar más títulos ("Cargar más").
 - ✅ Manejo de errores de red.
 - ✅ Mejoras de UI/UX.
-- ✅ Despliegue en producción (GitHub Pages).
+- ✅ Despliegue en producción (VPS propio con Docker y CI/CD; espejo en GitHub Pages).
 - ✅ Sección de personas.
 - 🔢 Búsqueda por nombre.
 - 🔢 Favoritos usando `localStorage`.
@@ -140,7 +143,7 @@ root/
 - Web Components con Shadow DOM y estilos compartidos.
 - Enrutamiento por hash sin frameworks e historial del navegador.
 - Accesibilidad en carruseles y ventanas modales.
-- Builds multipágina con Vite y despliegue en GitHub Pages.
+- Builds multipágina con Vite, imágenes Docker sin root y despliegue continuo con GitHub Actions.
 
 ---
 
